@@ -49,11 +49,20 @@ def main() -> None:
                 browser = playwright.chromium.launch(channel="msedge", headless=True)
                 page = browser.new_page(viewport={"width": 1440, "height": 960})
                 page.goto(url)
+                # The app opens on the Scan page, themed dark.
+                page.get_by_role("heading", name="Premarket scan", exact=True).wait_for()
+                page.get_by_text("No scans yet", exact=True).wait_for()
+                ground = page.evaluate(
+                    "getComputedStyle(document.querySelector('.stApp')).backgroundColor"
+                )
+                assert ground == "rgb(20, 23, 28)", f"Theme not applied: {ground}"
+                page.screenshot(path=str(folder / "scan.png"), full_page=True)
+                # Streamlit hides the native radio input; click its visible label instead.
+                sidebar = page.get_by_test_id("stSidebar")
+                sidebar.get_by_text("Data check", exact=True).click()
                 page.get_by_role("heading", name="Market data check", exact=True).wait_for()
                 page.get_by_text("No data checks yet", exact=True).wait_for()
                 page.screenshot(path=str(folder / "data-check.png"), full_page=True)
-                # Streamlit hides the native radio input; click its visible label instead.
-                sidebar = page.get_by_test_id("stSidebar")
                 sidebar.get_by_text("Connections", exact=True).click()
                 page.get_by_role("heading", name="Connections", exact=True).wait_for()
                 page.get_by_role("combobox", name="AI provider").click()
@@ -65,7 +74,7 @@ def main() -> None:
                 assert not page.locator('[data-testid="stException"]').count()
                 browser.close()
             print(
-                "PASS: isolated startup, health, rendered dashboard, "
+                "PASS: isolated startup, health, dark theme, scan page, data check, "
                 "provider selection, narrow view"
             )
         finally:
