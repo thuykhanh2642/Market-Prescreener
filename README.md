@@ -32,6 +32,15 @@ uv run --frozen python launch.py --scan
 
 Scans about 5,900 US-listed company shares using batched Yahoo Finance quotes, prints coverage, timing, the gap cross-check, and candidates, and saves the full result as JSON under `scans/` in the data folder. The stock list comes from Nasdaq Trader's symbol directory, downloaded once per day. Run it during premarket (04:00–09:30 New York) to get candidates; outside premarket every stock reports no premarket price. Yahoo's quote endpoint is unofficial and may change or rate-limit.
 
+### Model benchmark
+
+```sh
+uv run --frozen python -m market_screener.benchmark collect
+uv run --frozen python -m market_screener.benchmark run --model qwen3.5-9b-lms:latest
+```
+
+`collect` saves real cases (the last session's biggest liquid movers plus calm controls, with their Yahoo news) under `benchmark/` in the data folder. `run` sends each case to a local Ollama model and prints the outcome, category, explanation, citations and time per stock. Code checks every answer: invalid output, citations of evidence that was not supplied, and uncited events become "Research incomplete". Correctness still needs a human review of the saved results.
+
 ## Portable builds
 
 ```sh
