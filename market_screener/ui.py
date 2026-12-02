@@ -3,10 +3,12 @@ from __future__ import annotations
 import json
 import sqlite3
 from datetime import datetime
+from datetime import time as clock
 
 import streamlit as st
 from pydantic import ValidationError
 
+from market_screener import pipeline
 from market_screener.credentials import CredentialError, forget_key, remember_key, saved_key
 from market_screener.diagnostics import (
     NEW_YORK,
@@ -28,6 +30,8 @@ from market_screener.storage import (
     recent_data_checks,
     recent_scans,
     save_data_checks,
+    scan_candidates,
+    scan_summary,
 )
 
 
@@ -52,6 +56,223 @@ def eastern(value: str | None) -> str:
     if not value:
         return "—"
     return datetime.fromisoformat(value).astimezone(NEW_YORK).strftime("%b %d, %Y %H:%M")
+
+
+def md(text: str) -> str:
+    """Escape text from articles or the model so Streamlit shows it literally.
+
+    Streamlit renders $...$ as math and [..](..) as links, which would garble prices
+    such as "$13.8 million" and let source text inject links.
+    """
+    for char in ("\\", "$", "[", "]", "*", "_", "`", "<", ">", "#", "~"):
+        text = text.replace(char, "\\" + char)
+    return text
+
+
+def premarket_open(now: datetime | None = None) -> bool:
+    """Weekday 04:00-09:30 New York time. Market holidays are not checked."""
+    local = (now or datetime.now(NEW_YORK)).astimezone(NEW_YORK)
+    return local.weekday() < 5 and clock(4) <= local.time() < clock(9, 30)
+
+
+OUTCOME_BADGES = {
+    "Documented event": "green",
+    "No verified catalyst found": "gray",
+    "Conflicting evidence": "orange",
+    "Research incomplete": "red",
+}
+
+
+def scan_page(settings: Settings) -> None:
+    page_intro(
+        "Premarket scan",
+        "Scan every US-listed stock for premarket movers, then research the top candidates "
+        "with your AI model.",
+        None
+        if premarket_open()
+        else "It's outside premarket hours (04:00–09:30 New York time on weekdays), so a "
+        "scan now finds no fresh prices.",
+    )
+    st.caption(
+        f"Gap at least {settings.minimum_gap:g}% · top {settings.maximum_candidates} · "
+        f"price at least ${settings.minimum_price:g} · average volume at least "
+        f"{settings.minimum_average_volume:,} · prices at most {settings.freshness_minutes} "
+        f"minutes old · model {settings.model} (set in Connections).".replace("$", "\\$")
+    )
+    research = st.toggle(
+        "Research candidates (news and AI write-ups)", value=True, key="scan_research"
+    )
+    if st.button("Run scan", type="primary", icon=":material/play_arrow:", key="run_scan"):
+        run_scan_now(settings, research)
+    if message := st.session_state.pop("scan_flash", None):
+        st.info(message, icon=":material/info:")
+
+    try:
+        scans = recent_scans(limit=50)
+    except (OSError, sqlite3.Error, ValueError):
+        st.error("Saved scans could not be read. Your saved files have not been changed.")
+        return
+    if not scans:
+        st.subheader("No scans yet", anchor=False)
+        st.write("Run a scan to see premarket movers and why they may be moving.")
+        return
+    ids = [scan["id"] for scan in scans]
+    current = st.session_state.get("current_scan_id")
+    labels = {
+        scan["id"]: f"{eastern(scan['started_at'])} ET · {plural(scan['candidates'], 'candidate')}"
+        for scan in scans
+    }
+    chosen = st.selectbox(
+        "Showing scan",
+        ids,
+        index=ids.index(current) if current in ids else 0,
+        format_func=labels.get,
+    )
+    show_scan(chosen)
+
+
+def run_scan_now(settings: Settings, research: bool) -> None:
+    """Run a scan with live progress, then redraw the page showing its results."""
+    with st.status("Scanning the market…", expanded=True) as status:
+        bar = st.progress(0.0, text="Loading the stock list…")
+
+        def scanned(done: int, total: int) -> None:
+            bar.progress(done / total, text=f"Fetched {done} of {total} quote batches")
+
+        try:
+            result, scan_id, _ = pipeline.scan_and_save(settings, on_progress=scanned)
+        except Exception:
+            status.update(label="Scan failed", state="error")
+            st.error("The scan could not run. Check your internet connection and try again.")
+            return
+        st.session_state.current_scan_id = scan_id
+        fresh = result.status_counts.get("Fresh", 0)
+        st.write(
+            f"Scanned {result.universe_size:,} stocks in {result.seconds:.1f}s: "
+            f"{fresh:,} fresh prices, {plural(len(result.candidates), 'candidate')}."
+        )
+        if research and result.candidates:
+            provider, problem = pipeline.check_model(settings)
+            if provider is None:
+                st.session_state.scan_flash = (
+                    f"Write-ups skipped: {problem} Set the model in Connections."
+                )
+            else:
+                keys = st.session_state.get("session_keys", {})
+                search = pipeline.web_searcher(settings, keys.get("Firecrawl"))
+                total = len(result.candidates)
+                status.update(label=f"Researching {plural(total, 'candidate')}…")
+                done: list[str] = []
+
+                def researched(row, evidence, analysis) -> None:
+                    done.append(row.symbol)
+                    bar.progress(len(done) / total, text=f"Researched {len(done)} of {total}")
+                    st.write(f"{row.symbol} {row.gap_pct:+.2f}%: {analysis.outcome.value}")
+
+                bar.progress(0.0, text=f"Researched 0 of {total}")
+                pipeline.research_candidates(
+                    scan_id, result, settings, provider, on_result=researched, search=search
+                )
+                if search:
+                    st.session_state.scan_flash = (
+                        f"Web search used {plural(search.credits_used, 'Firecrawl credit')}."
+                    )
+        status.update(label="Scan complete", state="complete")
+    st.rerun()
+
+
+def show_scan(scan_id: int) -> None:
+    summary = scan_summary(scan_id)
+    if summary is None:
+        st.warning("This scan was deleted.")
+        return
+    rows = scan_candidates(scan_id)
+    counts = summary.get("status_counts") or {}
+    columns = st.columns(5)
+    columns[0].metric("Stocks scanned", f"{summary.get('universe_size', 0):,}")
+    columns[1].metric("Fresh prices", f"{counts.get('Fresh', 0):,}")
+    columns[2].metric("Stale", f"{counts.get('Stale', 0):,}")
+    columns[3].metric("No premarket", f"{counts.get('No premarket price today', 0):,}")
+    columns[4].metric("Candidates", len(rows))
+    details = [
+        f"Started {eastern(summary['started_at'])} ET",
+        f"took {summary.get('seconds', 0):.1f}s",
+    ]
+    if summary.get("failed_batches"):
+        st.warning(
+            f"{plural(summary['failed_batches'], 'quote batch')} failed, so some stocks were "
+            "not checked."
+        )
+    filtered = summary.get("filtered_out") or {}
+    if filtered:
+        details.append(
+            "filtered out: " + ", ".join(f"{name.lower()} {n}" for name, n in filtered.items())
+        )
+    st.caption(" · ".join(details))
+    if not rows:
+        st.info("No fresh movers passed the filters in this scan.", icon=":material/info:")
+        return
+
+    st.subheader("Candidates", anchor=False)
+    st.dataframe(
+        [
+            {
+                "#": item["rank"],
+                "Symbol": item["quote"]["symbol"],
+                "Name": item["quote"]["name"],
+                "Gap %": shown(item["quote"].get("gap_pct"), "{:+.2f}"),
+                "Price": shown(item["quote"].get("premarket_price"), "{:.2f}"),
+                "Previous close": shown(item["quote"].get("previous_close"), "{:.2f}"),
+                "Price time (ET)": eastern(item["quote"].get("premarket_time")),
+                "Avg volume": shown(item["quote"].get("average_volume"), "{:,}"),
+                "Research": (item["analysis"] or {}).get("outcome", "Not researched"),
+            }
+            for item in rows
+        ],
+        hide_index=True,
+        width="stretch",
+    )
+
+    st.subheader("Write-ups", anchor=False)
+    st.caption(
+        "A documented event is sourced; that it caused the move is an interpretation. "
+        "Check the sources before relying on it."
+    )
+    for item in rows:
+        write_up(item)
+
+
+def write_up(item: dict) -> None:
+    quote, analysis, evidence = item["quote"], item["analysis"], item["evidence"] or {}
+    with st.container(border=True):
+        gap = shown(quote.get("gap_pct"), "{:+.2f}%")
+        st.markdown(f"**{item['rank']}. {md(quote['symbol'])}** {gap} · {md(quote['name'])}")
+        if analysis is None:
+            st.caption("Not researched.")
+            return
+        color = OUTCOME_BADGES.get(analysis["outcome"], "gray")
+        badges = f":{color}-badge[{analysis['outcome']}]"
+        if analysis.get("category") not in (None, "none"):
+            badges += f" :blue-badge[{analysis['category'].replace('_', ' ')}]"
+        st.markdown(badges)
+        if analysis.get("summary"):
+            st.markdown(md(analysis["summary"]))
+        if analysis.get("uncertainty"):
+            st.caption(md(analysis["uncertainty"]))
+        for citation in analysis.get("citations") or []:
+            title = md(citation["title"])
+            st.markdown(f"- {citation['id']}: [{title}]({citation['url']})")
+        if analysis.get("problem"):
+            st.caption(md(analysis["problem"]))
+        notes = [plural(len(evidence.get("items") or []), "news item")]
+        if evidence.get("web_search"):
+            web = f"web search {evidence['web_search']}"
+            if evidence.get("web_credits"):
+                web += f" ({plural(evidence['web_credits'], 'credit')})"
+            notes.append(web)
+        if analysis.get("model"):
+            notes.append(f"{analysis['model']}, {analysis.get('seconds') or 0:.1f}s")
+        st.caption(" · ".join(notes))
 
 
 def credential_input(account: str) -> None:
@@ -156,9 +377,8 @@ def connections(settings: Settings) -> None:
 def workbench(settings: Settings) -> None:
     page_intro(
         "Market data check",
-        "Check timestamped premarket prices for up to 10 tickers.",
-        "Full-market scans and AI write-ups run from the command line for now "
-        "(launch.py --scan --analyze) and are not in this app yet.",
+        "Check timestamped premarket prices for up to 10 tickers, using one-minute bars. "
+        "To scan the whole market, use the Scan page.",
     )
     with st.expander("Screening defaults"):
         st.write(
@@ -291,7 +511,7 @@ def history() -> None:
         ):
             confirm_delete("scans", chosen, counts)
     else:
-        st.caption("Scans run with launch.py --scan appear here.")
+        st.caption("Scans from the Scan page or launch.py --scan appear here.")
 
     st.subheader(f"Data checks ({len(checks)})", anchor=False)
     if checks:
@@ -355,7 +575,9 @@ def render() -> None:
     with st.sidebar:
         st.title("Market Screener")
         page = st.radio(
-            "Workspace", ["Data check", "Connections", "History"], label_visibility="collapsed"
+            "Workspace",
+            ["Scan", "Data check", "Connections", "History"],
+            label_visibility="collapsed",
         )
         st.divider()
         st.caption("Write-ups")
@@ -365,5 +587,7 @@ def render() -> None:
         connections(settings)
     elif page == "History":
         history()
-    else:
+    elif page == "Data check":
         workbench(settings)
+    else:
+        scan_page(settings)

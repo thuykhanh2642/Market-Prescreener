@@ -12,7 +12,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from market_screener.analysis import Analysis, Move, OllamaProvider, Provider, analyze
-from market_screener.diagnostics import NEW_YORK
+from market_screener.credentials import CredentialError, saved_key
+from market_screener.diagnostics import NEW_YORK, local_models
 from market_screener.evidence import (
     EvidenceSet,
     NewsFetcher,
@@ -20,10 +21,11 @@ from market_screener.evidence import (
     fetch_yahoo_news,
     gather_evidence,
 )
-from market_screener.scan import QuoteRow, ScanResult
+from market_screener.scan import QuoteRow, ScanResult, run_scan
 from market_screener.settings import Provider as ProviderChoice
 from market_screener.settings import Settings
-from market_screener.storage import save_research
+from market_screener.storage import save_research, save_scan, scan_json_path
+from market_screener.universe import load_universe
 from market_screener.websearch import (
     FirecrawlSearch,
     SearchError,
@@ -38,6 +40,51 @@ def provider_for(settings: Settings, model: str | None = None) -> Provider:
     if settings.provider != ProviderChoice.OLLAMA:
         raise ValueError("Write-ups currently support Ollama only.")
     return OllamaProvider(model or settings.model, settings.ollama_url)
+
+
+def check_model(settings: Settings, model: str | None = None) -> tuple[Provider | None, str]:
+    """The provider if its model is ready, otherwise None and a reason to show the user."""
+    try:
+        provider = provider_for(settings, model)
+    except ValueError as exc:
+        return None, str(exc)
+    try:
+        installed = local_models(settings)
+    except Exception:
+        return None, "Could not reach Ollama. Start Ollama and try again."
+    if provider.model not in installed:
+        names = ", ".join(installed) or "none"
+        return None, f"Model {provider.model!r} is not installed in Ollama. Installed: {names}."
+    return provider, ""
+
+
+def web_searcher(settings: Settings, session_key: str | None = None) -> FirecrawlSearch | None:
+    """Firecrawl search with a key for this session or the saved key, else None."""
+    key = session_key
+    if not key:
+        try:
+            key = saved_key("Firecrawl")
+        except CredentialError:
+            key = None
+    return FirecrawlSearch(key, settings.web_search_max_credits) if key else None
+
+
+def scan_and_save(
+    settings: Settings,
+    batch_size: int = 150,
+    workers: int = 4,
+    on_progress: Callable[[int, int], None] | None = None,
+    output: Path | None = None,
+) -> tuple[ScanResult, int, Path]:
+    """Scan the universe, save the full JSON and the history row; return both locations."""
+    listings = load_universe()
+    result = run_scan(
+        listings, settings, batch_size=batch_size, workers=workers, on_progress=on_progress
+    )
+    path = output or scan_json_path(result.started_at)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(result.model_dump_json(indent=2), "utf-8")
+    return result, save_scan(result), path
 
 
 def move_for(row: QuoteRow) -> Move:

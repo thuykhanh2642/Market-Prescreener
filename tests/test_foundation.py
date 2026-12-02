@@ -99,6 +99,8 @@ def test_dashboard_empty_and_settings_navigation(tmp_path, monkeypatch):
     script = Path(__file__).resolve().parent.parent / "market_screener" / "app.py"
     app = AppTest.from_file(script).run()
     assert not app.exception
+    assert any("No scans yet" in item.value for item in app.subheader)
+    app.radio[0].set_value("Data check").run()
     assert any("No data checks yet" in item.value for item in app.subheader)
     app.radio[0].set_value("Connections").run()
     assert not app.exception

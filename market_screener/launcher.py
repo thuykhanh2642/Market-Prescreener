@@ -74,23 +74,15 @@ def research_command(result, scan_id: int, model: str | None) -> int:
     """Fetch news and write up each candidate, printing results as they finish."""
     from collections import Counter
 
-    from market_screener.diagnostics import local_models
-    from market_screener.pipeline import provider_for, research_candidates
+    from market_screener.pipeline import check_model, research_candidates, web_searcher
     from market_screener.settings import load_settings
 
     settings = load_settings()
-    try:
-        provider = provider_for(settings, model)
-        installed = local_models(settings)
-    except ValueError as exc:
-        print(f"Write-ups skipped: {exc}")
-        return 1
-    except Exception:
-        print("Write-ups skipped: could not reach Ollama. Start Ollama and try again.")
-        return 1
-    if provider.model not in installed:
-        print(f"Write-ups skipped: model {provider.model!r} is not installed in Ollama.")
-        print(f"Installed: {', '.join(installed) or 'none'}. Use --model NAME.")
+    provider, problem = check_model(settings, model)
+    if provider is None:
+        print(f"Write-ups skipped: {problem}")
+        if "not installed" in problem:
+            print("Use --model NAME, or set the model in Connections.")
         return 1
 
     search = web_searcher(settings)
@@ -136,18 +128,6 @@ def research_command(result, scan_id: int, model: str | None) -> int:
     return 0
 
 
-def web_searcher(settings):
-    """Firecrawl search with the saved key, or None when no key is saved."""
-    from market_screener.credentials import CredentialError, saved_key
-    from market_screener.websearch import FirecrawlSearch
-
-    try:
-        key = saved_key("Firecrawl")
-    except CredentialError:
-        return None
-    return FirecrawlSearch(key, settings.web_search_max_credits) if key else None
-
-
 def scan_command(
     batch_size: int,
     workers: int,
@@ -156,28 +136,19 @@ def scan_command(
     model: str | None = None,
 ) -> int:
     """Run one universe scan, save it as JSON and to history, and print a summary."""
-    from market_screener.scan import run_scan
+    from market_screener.pipeline import scan_and_save
     from market_screener.settings import load_settings
-    from market_screener.storage import save_scan
-    from market_screener.universe import load_universe
-
-    try:
-        settings = load_settings()
-        listings = load_universe()
-    except Exception as exc:
-        print(f"Could not prepare the scan: {type(exc).__name__}", file=sys.stderr)
-        return 1
 
     def progress(done: int, total: int) -> None:
         print(f"\rFetched batch {done} of {total}", end="", file=sys.stderr, flush=True)
 
-    result = run_scan(
-        listings, settings, batch_size=batch_size, workers=workers, on_progress=progress
-    )
+    try:
+        settings = load_settings()
+        result, scan_id, path = scan_and_save(settings, batch_size, workers, progress, output)
+    except Exception as exc:
+        print(f"Could not run the scan: {type(exc).__name__}", file=sys.stderr)
+        return 1
     print(file=sys.stderr)
-    path = output or (data_directory() / "scans" / f"scan-{result.started_at:%Y%m%d-%H%M%S}.json")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(result.model_dump_json(indent=2), "utf-8")
 
     print(
         f"Universe: {result.universe_size} stocks in {result.batches} batches "
@@ -203,7 +174,6 @@ def scan_command(
             f"  {row.symbol:<7} {row.gap_pct:+7.2f}%  ${row.premarket_price:<9.2f} "
             f"{age:4.1f} min old  {row.name[:50]}"
         )
-    scan_id = save_scan(result)
     print(f"Saved: {path} (history scan #{scan_id})")
     if result.failed_batches == result.batches:
         return 1

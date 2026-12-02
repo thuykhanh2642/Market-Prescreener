@@ -113,6 +113,15 @@ def scan_candidates(scan_id: int, directory: Path | None = None) -> list[dict]:
     ]
 
 
+def scan_summary(scan_id: int, directory: Path | None = None) -> dict | None:
+    """A saved scan's summary (counts, timing, filters), or None if it was deleted."""
+    with _db(directory) as connection:
+        row = connection.execute(
+            "SELECT started_at, summary FROM scans WHERE id = ?", (scan_id,)
+        ).fetchone()
+    return {"id": scan_id, "started_at": row[0], **json.loads(row[1])} if row else None
+
+
 def recent_scans(directory: Path | None = None, limit: int = 500) -> list[dict]:
     """One row per scan with its headline numbers, newest first."""
     with _db(directory) as connection:
