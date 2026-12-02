@@ -16,7 +16,9 @@ class Evidence(BaseModel):
     summary: str = ""
     publisher: str = ""
     url: str
-    published_at: datetime
+    published_at: datetime | None = None  # web search often gives only relative dates
+    date_text: str = ""  # e.g. "3 hours ago" when no exact time is known
+    source: str = "Yahoo Finance"
     tickers: list[str] = []
 
 
@@ -25,6 +27,29 @@ class EvidenceSet(BaseModel):
     retrieved_at: datetime
     complete: bool  # False when retrieval failed; never treat that as "no news"
     items: list[Evidence] = []
+    web_search: str | None = None  # SearchStatus value when a web search was considered
+    web_credits: int = 0
+
+
+def add_web_results(evidence: EvidenceSet, items: list[dict], status: str) -> EvidenceSet:
+    """Append web search results after any Yahoo items, continuing the E-numbering."""
+    known = {item.url for item in evidence.items}
+    added = []
+    for item in items:
+        if item["url"] not in known and len(added) < 10:
+            known.add(item["url"])
+            added.append(item)
+    start = len(evidence.items) + 1
+    new_items = [Evidence(id=f"E{start + i}", **item) for i, item in enumerate(added)]
+    searched = status == "searched"
+    return evidence.model_copy(
+        update={
+            "items": evidence.items + new_items,
+            "web_search": status,
+            # A successful web search completes research even if Yahoo failed.
+            "complete": evidence.complete or searched,
+        }
+    )
 
 
 def fetch_yahoo_news(symbol: str, count: int) -> list[dict]:

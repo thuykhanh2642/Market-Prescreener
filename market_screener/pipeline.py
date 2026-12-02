@@ -13,11 +13,23 @@ from pathlib import Path
 
 from market_screener.analysis import Analysis, Move, OllamaProvider, Provider, analyze
 from market_screener.diagnostics import NEW_YORK
-from market_screener.evidence import EvidenceSet, NewsFetcher, fetch_yahoo_news, gather_evidence
+from market_screener.evidence import (
+    EvidenceSet,
+    NewsFetcher,
+    add_web_results,
+    fetch_yahoo_news,
+    gather_evidence,
+)
 from market_screener.scan import QuoteRow, ScanResult
 from market_screener.settings import Provider as ProviderChoice
 from market_screener.settings import Settings
 from market_screener.storage import save_research
+from market_screener.websearch import (
+    FirecrawlSearch,
+    SearchError,
+    SearchStatus,
+    parse_search_items,
+)
 
 ResultCallback = Callable[[QuoteRow, EvidenceSet, Analysis], None]
 
@@ -48,9 +60,25 @@ def research_candidates(
     directory: Path | None = None,
     news: NewsFetcher = fetch_yahoo_news,
     on_result: ResultCallback | None = None,
+    search: FirecrawlSearch | None = None,
 ) -> list[Analysis]:
     def evidence_for(row: QuoteRow) -> EvidenceSet:
         return gather_evidence(row.symbol, settings.news_lookback_hours, fetch=news)
+
+    def with_web_search(row: QuoteRow, evidence: EvidenceSet) -> EvidenceSet:
+        """Search the web only when Yahoo had nothing; runs in rank order for the cap."""
+        if evidence.items:
+            return evidence
+        if search is None:
+            return evidence.model_copy(update={"web_search": SearchStatus.NOT_SET_UP.value})
+        before = search.credits_used
+        try:
+            raw = search.search(row.symbol, row.name, settings.news_lookback_hours)
+            items, status = parse_search_items(raw), SearchStatus.SEARCHED
+        except SearchError as exc:
+            items, status = [], exc.status
+        updated = add_web_results(evidence, items, status.value)
+        return updated.model_copy(update={"web_credits": search.credits_used - before})
 
     analyses = []
     with ThreadPoolExecutor(max_workers=4) as pool:
@@ -58,6 +86,7 @@ def research_candidates(
         for row, evidence in zip(
             result.candidates, pool.map(evidence_for, result.candidates), strict=True
         ):
+            evidence = with_web_search(row, evidence)
             analysis = analyze(move_for(row), evidence, provider)
             save_research(scan_id, evidence, analysis, directory)
             analyses.append(analysis)

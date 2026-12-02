@@ -97,7 +97,7 @@ def test_scan_and_research_are_saved_progressively(tmp_path):
     saved = scan_candidates(scan_id, tmp_path)
     assert saved[0]["quote"]["symbol"] == "BIG"
     assert saved[0]["analysis"]["citations"][0]["url"] == "https://news.example/BIG"
-    assert saved[1]["analysis"]["problem"] == "No news in the lookback window"
+    assert saved[1]["analysis"]["problem"] == "No Yahoo news; web search not set up"
     assert saved[1]["evidence"]["complete"] is True
 
 

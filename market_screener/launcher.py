@@ -93,15 +93,28 @@ def research_command(result, scan_id: int, model: str | None) -> int:
         print(f"Installed: {', '.join(installed) or 'none'}. Use --model NAME.")
         return 1
 
+    search = web_searcher(settings)
     total = len(result.candidates)
     print(f"\nResearching {total} candidates with {provider.model}")
+    if search:
+        print(
+            f"Web search: Firecrawl, for stocks without Yahoo news "
+            f"(up to {settings.web_search_max_credits} credits per scan)"
+        )
+    else:
+        print("Web search: not set up (save a Firecrawl key in Connections)")
 
     def report(row, evidence, analysis) -> None:
         index = [item.symbol for item in result.candidates].index(row.symbol) + 1
         seconds = f"{analysis.seconds:.1f}s" if analysis.seconds is not None else "no model"
+        web = ""
+        if evidence.web_search:
+            web = f", web search {evidence.web_search}"
+            if evidence.web_credits:
+                web += f" ({evidence.web_credits} credits)"
         print(
             f"\n[{index}/{total}] {row.symbol} {row.gap_pct:+.2f}%  {analysis.outcome.value}"
-            f" [{analysis.category}]  {len(evidence.items)} news, {seconds}"
+            f" [{analysis.category}]  {len(evidence.items)} news{web}, {seconds}"
         )
         if analysis.summary:
             print(f"    {analysis.summary}")
@@ -112,9 +125,27 @@ def research_command(result, scan_id: int, model: str | None) -> int:
         if analysis.problem:
             print(f"    ({analysis.problem})")
 
-    analyses = research_candidates(scan_id, result, settings, provider, on_result=report)
+    analyses = research_candidates(
+        scan_id, result, settings, provider, on_result=report, search=search
+    )
     print(f"\nWrite-ups: {dict(Counter(item.outcome.value for item in analyses))}")
+    if search:
+        remaining = search.remaining_credits()
+        left = f", {remaining} left this billing period" if remaining is not None else ""
+        print(f"Firecrawl credits used: {search.credits_used}{left}")
     return 0
+
+
+def web_searcher(settings):
+    """Firecrawl search with the saved key, or None when no key is saved."""
+    from market_screener.credentials import CredentialError, saved_key
+    from market_screener.websearch import FirecrawlSearch
+
+    try:
+        key = saved_key("Firecrawl")
+    except CredentialError:
+        return None
+    return FirecrawlSearch(key, settings.web_search_max_credits) if key else None
 
 
 def scan_command(

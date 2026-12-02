@@ -16,6 +16,7 @@ import httpx
 from pydantic import BaseModel, Field, ValidationError
 
 from market_screener.evidence import EvidenceSet
+from market_screener.websearch import SEARCH_FAILURES, SearchStatus
 
 
 class Outcome(StrEnum):
@@ -165,9 +166,11 @@ def build_prompt(move: Move, evidence: EvidenceSet) -> str:
         "Evidence:",
     ]
     for item in evidence.items:
-        lines.append(
-            f"[{item.id}] {item.published_at:%Y-%m-%d %H:%M} UTC | {item.publisher} | {item.title}"
-        )
+        if item.published_at:
+            when = f"{item.published_at:%Y-%m-%d %H:%M} UTC"
+        else:
+            when = item.date_text or "date not given"
+        lines.append(f"[{item.id}] {when} | {item.publisher} | {item.title}")
         if item.summary:
             lines.append(f"     {item.summary}")
         if item.tickers:
@@ -185,9 +188,16 @@ def analyze(move: Move, evidence: EvidenceSet, provider: Provider) -> Analysis:
             **extra,
         )
 
-    if not evidence.complete:
-        return result(Outcome.INCOMPLETE, "News retrieval failed")
     if not evidence.items:
+        search = evidence.web_search
+        if search in {status.value for status in SEARCH_FAILURES}:
+            return result(Outcome.INCOMPLETE, f"No Yahoo news, and web search {search}")
+        if not evidence.complete:
+            return result(Outcome.INCOMPLETE, "News retrieval failed")
+        if search == SearchStatus.SEARCHED:
+            return result(Outcome.NO_CATALYST, "No news on Yahoo Finance or web search")
+        if search == SearchStatus.NOT_SET_UP:
+            return result(Outcome.NO_CATALYST, "No Yahoo news; web search not set up")
         return result(Outcome.NO_CATALYST, "No news in the lookback window")
 
     meta = {"provider": provider.name, "model": provider.model}
