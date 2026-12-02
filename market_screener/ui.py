@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import sqlite3
@@ -15,9 +16,9 @@ from market_screener.credentials import CredentialError, forget_key, remember_ke
 from market_screener.diagnostics import (
     NEW_YORK,
     check_market_data,
-    local_models,
     parse_symbols,
 )
+from market_screener.models import ModelListError, available_models
 from market_screener.settings import (
     DEFAULT_MODELS,
     Provider,
@@ -650,6 +651,50 @@ def credential_input(account: str) -> None:
                 st.error("The saved key could not be removed. Try again.")
 
 
+@st.cache_data(ttl=60, show_spinner="Loading models…")
+def cached_models(
+    provider: str, address: str, key_fingerprint: str, _key: str | None
+) -> list[tuple[str, str]]:
+    """Model list per provider, address and key; the key itself is never a cache key."""
+    return available_models(Provider(provider), Settings(ollama_url=address), _key)
+
+
+def model_picker(provider: Provider, current: str, address: str, key: str | None) -> str:
+    """A dropdown of the provider's models, or a text box when they cannot be listed."""
+    fingerprint = hashlib.sha256(key.encode()).hexdigest()[:16] if key else ""
+    problem = None
+    try:
+        options = cached_models(provider.value, address, fingerprint, key)
+    except ValidationError:
+        options, problem = None, "Use a local Ollama address, such as http://127.0.0.1:11434"
+    except ModelListError as exc:
+        options, problem = None, str(exc)
+    if options == [] and provider == Provider.OLLAMA:
+        problem = (
+            "Ollama is running but has no models yet. Install one in a terminal, for "
+            "example `ollama pull qwen3.5:9b`, then refresh."
+        )
+    picker, refresh = st.columns([5, 1], vertical_alignment="bottom")
+    if refresh.button("Refresh", icon=":material/refresh:", key="refresh_models", width="stretch"):
+        cached_models.clear()
+        st.rerun()
+    if options:
+        ids = [model_id for model_id, _ in options]
+        names = dict(options)
+        chosen = current if current in ids else ids[0]
+        if current and current not in ids:
+            st.caption(f"The saved model, {current}, is not in this list. Pick one and save.")
+        return picker.selectbox(
+            "Model",
+            ids,
+            index=ids.index(chosen),
+            format_func=lambda i: i if names[i] == i else f"{names[i]} ({i})",
+            key=f"model_{provider.value}",
+        )
+    st.info(problem or "No models were found.", icon=":material/info:")
+    return picker.text_input("Model name", value=current, key=f"model_text_{provider.value}")
+
+
 def connections(settings: Settings) -> None:
     page_intro(
         "Connections",
@@ -665,14 +710,22 @@ def connections(settings: Settings) -> None:
             index=list(Provider).index(settings.provider),
         )
     )
-    initial_model = settings.model if provider == settings.provider else DEFAULT_MODELS[provider]
-    model = st.text_input("Model", value=initial_model, key=f"model_{provider.value}")
+    current = settings.model if provider == settings.provider else DEFAULT_MODELS[provider]
     address = settings.ollama_url
+    key = None
     if provider == Provider.OLLAMA:
         address = st.text_input("Ollama address", value=address)
-        st.caption("Ollama runs on this computer. A local model must be installed separately.")
+        st.caption("Ollama runs on this computer. Models are installed with Ollama itself.")
     else:
         credential_input(provider.value)
+        key = st.session_state.get("session_keys", {}).get(provider.value)
+        if not key:
+            try:
+                key = saved_key(provider.value)
+            except CredentialError:
+                key = None
+    model = model_picker(provider, current, address, key)
+    if provider != Provider.OLLAMA:
         st.caption("API usage is billed separately from ordinary Claude or ChatGPT subscriptions.")
     if st.button("Save connection", type="primary"):
         try:
@@ -691,24 +744,6 @@ def connections(settings: Settings) -> None:
             st.error("Check the model name and local Ollama address.")
         except OSError:
             st.error("Settings could not be saved. Check permissions for your app data folder.")
-    if provider == Provider.OLLAMA and st.button("Check installed models"):
-        try:
-            checked_settings = Settings(ollama_url=address)
-        except ValidationError:
-            checked_settings = None
-            st.error("Use a local Ollama address, such as http://127.0.0.1:11434")
-        if checked_settings is not None:
-            try:
-                names = local_models(checked_settings)
-                if model in names:
-                    st.success(f"{model} is installed.")
-                elif names:
-                    st.warning("The selected model was not found. Installed models:")
-                    st.write(names)
-                else:
-                    st.info("Ollama is running, but no models are installed yet.")
-            except Exception:
-                st.error("Could not reach Ollama. Start Ollama and check its local address.")
     st.divider()
     st.subheader("News search", anchor=False)
     st.caption(

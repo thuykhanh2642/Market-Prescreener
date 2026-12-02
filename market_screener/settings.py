@@ -18,7 +18,7 @@ class Provider(StrEnum):
 
 DEFAULT_MODELS = {
     Provider.OLLAMA: "qwen3.5:9b",
-    Provider.ANTHROPIC: "claude-sonnet-5-5",
+    Provider.ANTHROPIC: "claude-opus-5-5",
     Provider.OPENAI: "gpt-6.2-sol",
 }
 

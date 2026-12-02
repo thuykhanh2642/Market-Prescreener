@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Local premarket research workspace"
 requires-python = ">=3.11,<3.15"
 dependencies = [
+    "anthropic>=1,<2",
     "httpx>=0.28,<1",
     "keyring>=25,<28",
     "platformdirs>=4,<5",
