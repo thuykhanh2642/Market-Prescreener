@@ -52,7 +52,9 @@ def main() -> None:
                 page.get_by_role("heading", name="Market data check", exact=True).wait_for()
                 page.get_by_text("No data checks yet", exact=True).wait_for()
                 page.screenshot(path=str(folder / "data-check.png"), full_page=True)
-                page.get_by_role("radio", name="Connections", exact=True).check()
+                # Streamlit hides the native radio input; click its visible label instead.
+                sidebar = page.get_by_test_id("stSidebar")
+                sidebar.get_by_text("Connections", exact=True).click()
                 page.get_by_role("heading", name="Connections", exact=True).wait_for()
                 page.get_by_role("combobox", name="AI provider").click()
                 page.get_by_role("option", name="Claude API", exact=True).click()

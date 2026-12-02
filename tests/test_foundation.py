@@ -105,3 +105,17 @@ def test_dashboard_empty_and_settings_navigation(tmp_path, monkeypatch):
     app.selectbox[0].set_value("Claude API").run()
     assert not app.exception
     assert any(field.label == "Claude API key" for field in app.text_input)
+
+
+def test_serve_disables_development_mode(monkeypatch):
+    # Frozen bundles are outside site-packages, so Streamlit would otherwise enable
+    # development mode and reject --server.port.
+    from streamlit.web import cli
+
+    from market_screener import launcher
+
+    monkeypatch.setattr(cli, "main", lambda: None)
+    monkeypatch.setattr(launcher.sys, "argv", [])
+    launcher.serve(18574)
+    assert "--global.developmentMode=false" in launcher.sys.argv
+    assert "--server.port=18574" in launcher.sys.argv

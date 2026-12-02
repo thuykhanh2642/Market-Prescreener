@@ -32,12 +32,17 @@ def serve(port: int) -> None:
         "streamlit",
         "run",
         str(app_script()),
+        # Streamlit enables development mode when it is not under site-packages, as in a
+        # PyInstaller bundle, and development mode rejects --server.port. Force it off.
+        "--global.developmentMode=false",
         "--server.address=127.0.0.1",
         f"--server.port={port}",
         "--server.headless=true",
         "--server.fileWatcherType=none",
         "--browser.gatherUsageStats=false",
         "--client.showErrorDetails=none",
+        # Hide developer options such as "Deploy", which do not apply to a local app.
+        "--client.toolbarMode=minimal",
     ]
     cli.main()
 

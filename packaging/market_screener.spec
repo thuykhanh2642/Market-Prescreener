@@ -9,6 +9,9 @@ datas += copy_metadata("streamlit")
 datas += copy_metadata("keyring", recursive=True)
 datas += [(str(root / "market_screener" / "app.py"), "market_screener")]
 hiddenimports = collect_submodules("market_screener")
+# Streamlit imports some modules only at runtime (e.g. magic_funcs, injected into every
+# page script), which PyInstaller's static analysis cannot see.
+hiddenimports += collect_submodules("streamlit")
 hiddenimports += ["keyring.backends.Windows" if sys.platform == "win32" else "keyring.backends.macOS"]
 
 analysis = Analysis([str(root / "launch.py")], pathex=[str(root)], binaries=[], datas=datas,
