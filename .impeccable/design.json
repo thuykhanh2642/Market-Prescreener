@@ -1,0 +1,455 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T10:19:01+00:00",
+  "title": "Design System: Market Screener",
+  "extensions": {
+    "colorMeta": {
+      "night-ground": {
+        "role": "neutral",
+        "displayName": "Night Ground",
+        "canonical": "#14171C",
+        "tonalRamp": [
+          "#0A0B0D",
+          "#232528",
+          "#404246",
+          "#5E6167",
+          "#7F8288",
+          "#A2A5AA",
+          "#C7C9CD",
+          "#EDEEF1"
+        ]
+      },
+      "raised-panel": {
+        "role": "neutral",
+        "displayName": "Raised Panel",
+        "canonical": "#1C2027",
+        "tonalRamp": [
+          "#0A0B0D",
+          "#232529",
+          "#3F4248",
+          "#5D6169",
+          "#7E838B",
+          "#A1A5AC",
+          "#C6C9CE",
+          "#EDEEF2"
+        ]
+      },
+      "sidebar-rail": {
+        "role": "neutral",
+        "displayName": "Sidebar Rail",
+        "canonical": "#0F1216",
+        "tonalRamp": [
+          "#0A0B0C",
+          "#232527",
+          "#404246",
+          "#5E6166",
+          "#7F8388",
+          "#A2A5A9",
+          "#C7C9CC",
+          "#EDEEF1"
+        ]
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "canonical": "#2C323C",
+        "tonalRamp": [
+          "#0A0B0E",
+          "#22252A",
+          "#3E424A",
+          "#5B626C",
+          "#7C838D",
+          "#A0A5AE",
+          "#C5C9D0",
+          "#ECEFF3"
+        ]
+      },
+      "bone-text": {
+        "role": "neutral",
+        "displayName": "Bone Text",
+        "canonical": "#EEF1F4",
+        "tonalRamp": [
+          "#0B0B0C",
+          "#242526",
+          "#404244",
+          "#5F6164",
+          "#808385",
+          "#A3A5A7",
+          "#C8C9CB",
+          "#EDEEEF"
+        ]
+      },
+      "muted-slate": {
+        "role": "neutral",
+        "displayName": "Muted Slate",
+        "canonical": "#9AA3AF",
+        "tonalRamp": [
+          "#090B0E",
+          "#22252A",
+          "#3D424A",
+          "#5A626C",
+          "#7B838D",
+          "#9FA6AE",
+          "#C5CAD0",
+          "#EBEFF3"
+        ]
+      },
+      "forecast-blue": {
+        "role": "primary",
+        "displayName": "Forecast Blue",
+        "canonical": "#5B9BE6",
+        "tonalRamp": [
+          "#010B1D",
+          "#092545",
+          "#194372",
+          "#2A63A2",
+          "#4C85C7",
+          "#7CA8DE",
+          "#ABCCF5",
+          "#DBF1FF"
+        ]
+      },
+      "action-blue": {
+        "role": "primary",
+        "displayName": "Action Blue",
+        "canonical": "#3A74BC",
+        "tonalRamp": [
+          "#010B1D",
+          "#0B2545",
+          "#1C4271",
+          "#2F62A1",
+          "#5084C6",
+          "#7EA8DE",
+          "#ACCCF5",
+          "#DCF1FF"
+        ]
+      },
+      "link-blue": {
+        "role": "primary",
+        "displayName": "Link Blue",
+        "canonical": "#8DB8EE",
+        "tonalRamp": [
+          "#040B18",
+          "#14263C",
+          "#294364",
+          "#40638F",
+          "#6085B3",
+          "#8AA8CD",
+          "#B5CBE8",
+          "#E1F0FF"
+        ]
+      },
+      "board-amber": {
+        "role": "secondary",
+        "displayName": "Board Amber",
+        "canonical": "#E3A93B",
+        "tonalRamp": [
+          "#150800",
+          "#371F00",
+          "#5D3A00",
+          "#865600",
+          "#AA7800",
+          "#C69E59",
+          "#E3C493",
+          "#FFECCC"
+        ]
+      },
+      "sourced-green": {
+        "role": "tertiary",
+        "displayName": "Sourced Green",
+        "canonical": "#4FB286",
+        "tonalRamp": [
+          "#001006",
+          "#002E1C",
+          "#034F34",
+          "#0F734F",
+          "#3E956F",
+          "#74B595",
+          "#A7D6BD",
+          "#D9F7E7"
+        ]
+      },
+      "failure-red": {
+        "role": "tertiary",
+        "displayName": "Failure Red",
+        "canonical": "#E5675C",
+        "tonalRamp": [
+          "#1D0202",
+          "#450F0C",
+          "#73221E",
+          "#A33731",
+          "#CA5B51",
+          "#E3887E",
+          "#FBB5AC",
+          "#FFE2DB"
+        ]
+      },
+      "selected-row": {
+        "role": "neutral",
+        "displayName": "Selected Row",
+        "canonical": "#24395A",
+        "tonalRamp": [
+          "#060B14",
+          "#1B2535",
+          "#33435B",
+          "#4D6282",
+          "#6E83A6",
+          "#94A6C2",
+          "#BCCAE0",
+          "#E6EFFD"
+        ]
+      },
+      "gap-down-strong": {
+        "role": "gap-ramp",
+        "displayName": "Deep Cold",
+        "canonical": "#2F5C93",
+        "tonalRamp": [
+          "#030B19",
+          "#11263F",
+          "#254368",
+          "#3B6395",
+          "#5B85B9",
+          "#86A8D3",
+          "#B2CCEC",
+          "#DFF0FF"
+        ]
+      },
+      "gap-down": {
+        "role": "gap-ramp",
+        "displayName": "Cold",
+        "canonical": "#26405F",
+        "tonalRamp": [
+          "#060C14",
+          "#1A2635",
+          "#31435A",
+          "#4A6381",
+          "#6B85A4",
+          "#92A7C1",
+          "#BBCBDF",
+          "#E5F0FD"
+        ]
+      },
+      "gap-up": {
+        "role": "gap-ramp",
+        "displayName": "Warm",
+        "canonical": "#6B4321",
+        "tonalRamp": [
+          "#130903",
+          "#332011",
+          "#573B25",
+          "#7D583A",
+          "#A1795A",
+          "#BF9E85",
+          "#DDC4B1",
+          "#FCEBDF"
+        ]
+      },
+      "gap-up-strong": {
+        "role": "gap-ramp",
+        "displayName": "Hot",
+        "canonical": "#9A4E18",
+        "tonalRamp": [
+          "#180600",
+          "#3C1A04",
+          "#653210",
+          "#904C1F",
+          "#B56E42",
+          "#D19674",
+          "#EBBEA5",
+          "#FFE8D7"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Page titles via Streamlit st.header; size and weight are Streamlit-owned."
+      },
+      "verdict": {
+        "displayName": "Verdict",
+        "purpose": "The Conditions coverage verdict; amber when coverage is low."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Write-up heading: ticker and gap."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "In-panel labels such as Conditions and Movers."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Write-up prose, max 65ch."
+      },
+      "meta": {
+        "displayName": "Meta",
+        "purpose": "Head metadata, legends, company line, citations."
+      },
+      "small": {
+        "displayName": "Small",
+        "purpose": "Filters line, footers, ramp legend, badges."
+      },
+      "data-mono": {
+        "displayName": "Data Mono",
+        "purpose": "Model ids and write-up tickers; not available per column in st.dataframe."
+      }
+    },
+    "shadows": [],
+    "focus": [
+      {
+        "name": "focus-ring",
+        "value": "outline: 2px solid #5B9BE6; outline-offset: 2px",
+        "purpose": "Every focusable element."
+      }
+    ],
+    "patterns": [
+      {
+        "name": "stale-hatch",
+        "value": "repeating-linear-gradient(135deg, #E3A93B 0 4px, #4A3A1C 4px 8px)",
+        "purpose": "Stale prices in the coverage band and legend."
+      },
+      {
+        "name": "other-hatch",
+        "value": "repeating-linear-gradient(45deg, #59616D 0 2px, #2A3039 2px 7px)",
+        "purpose": "Not checked or not a stock."
+      }
+    ],
+    "motion": [],
+    "platformConstraints": [
+      "Standard Streamlit controls only; custom HTML only for Conditions, gap-ramp legend and write-up.",
+      "Theme passed as --theme.* CLI flags from market_screener/theme.py, no config file.",
+      "Per-column fonts unavailable in st.dataframe; tickers in the table stay in the sans.",
+      "Dark is the only theme, by the user's choice."
+    ],
+    "breakpoints": [
+      {
+        "name": "streamlit-stack",
+        "value": "640px",
+        "purpose": "Streamlit stacks st.columns below this width; the sidebar collapses."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Run scan, Save connection, Check market data: Action Blue fill, white text, 6px corners.",
+      "html": "<button class=\"ds-btn-primary\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"currentColor\" aria-hidden=\"true\"><path d=\"M8 5v14l11-7z\"/></svg>Run scan</button>",
+      "css": ".ds-btn-primary{font-family:'Source Sans 3','Source Sans Pro',sans-serif;display:inline-flex;align-items:center;gap:8px;background:#3A74BC;color:#fff;border:1px solid #3A74BC;border-radius:6px;padding:9px 22px;font-size:15px;cursor:pointer;transition:background .15s}.ds-btn-primary:hover{background:#4682CC}.ds-btn-primary:focus-visible{outline:2px solid #5B9BE6;outline-offset:2px}.ds-btn-primary:active{background:#2F64A6}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Streamlit's default bordered button on the dark ground (Save key, Cancel).",
+      "html": "<button class=\"ds-btn-secondary\">Save key</button>",
+      "css": ".ds-btn-secondary{font-family:'Source Sans 3','Source Sans Pro',sans-serif;background:#14171C;color:#EEF1F4;border:1px solid #2C323C;border-radius:6px;padding:9px 18px;font-size:15px;cursor:pointer;transition:border-color .15s,color .15s}.ds-btn-secondary:hover{border-color:#3A74BC;color:#8DB8EE}.ds-btn-secondary:focus-visible{outline:2px solid #5B9BE6;outline-offset:2px}"
+    },
+    {
+      "name": "Select",
+      "kind": "input",
+      "refersTo": "input-select",
+      "description": "Scan picker and provider select: panel fill, hairline border, 6px corners.",
+      "html": "<button class=\"ds-select\">Dec 02, 2026 02:22 ET · 8 candidates<svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" aria-hidden=\"true\"><path d=\"m6 9 6 6 6-6\"/></svg></button>",
+      "css": ".ds-select{font-family:'Source Sans 3','Source Sans Pro',sans-serif;display:flex;justify-content:space-between;align-items:center;gap:16px;width:300px;background:#1C2027;color:#EEF1F4;border:1px solid #2C323C;border-radius:6px;padding:10px 12px;font-size:14px;font-variant-numeric:tabular-nums;cursor:pointer}.ds-select:hover{border-color:#3A414C}.ds-select:focus-visible{outline:2px solid #5B9BE6;outline-offset:2px}"
+    },
+    {
+      "name": "Sidebar Navigation",
+      "kind": "nav",
+      "refersTo": "nav-sidebar",
+      "description": "Radio navigation on the Sidebar Rail with the active model below.",
+      "html": "<nav class=\"ds-nav\"><strong>Market Screener</strong><label><input type=\"radio\" name=\"p\" checked>Scan</label><label><input type=\"radio\" name=\"p\">Data check</label><label><input type=\"radio\" name=\"p\">Connections</label><label><input type=\"radio\" name=\"p\">History</label><hr><small>Write-ups</small><div class=\"ds-model\">Ollama<code>qwen3.5:9b</code></div></nav>",
+      "css": ".ds-nav{font-family:'Source Sans 3','Source Sans Pro',sans-serif;display:flex;flex-direction:column;gap:6px;background:#0F1216;color:#EEF1F4;padding:24px;width:220px;border-right:1px solid #2C323C;font-size:14px}.ds-nav strong{font-size:18px;margin-bottom:8px}.ds-nav label{display:flex;gap:8px;align-items:center;cursor:pointer}.ds-nav label:hover{color:#8DB8EE}.ds-nav input{accent-color:#3A74BC}.ds-nav input:focus-visible{outline:2px solid #5B9BE6;outline-offset:2px}.ds-nav hr{border:0;border-top:1px solid #2C323C;width:100%;margin:14px 0}.ds-nav small{color:#9AA3AF}.ds-model code{display:block;margin-top:4px;font-family:ui-monospace,Consolas,monospace;font-size:13px;color:#9AA3AF}"
+    },
+    {
+      "name": "Outcome Badges",
+      "kind": "chip",
+      "refersTo": "badge-documented",
+      "description": "Research outcome and category pills in the write-up.",
+      "html": "<span class=\"ds-badge ds-doc\">Documented event</span><span class=\"ds-badge ds-conf\">Conflicting evidence</span><span class=\"ds-badge ds-inc\">Research incomplete</span><span class=\"ds-badge ds-none\">No verified catalyst found</span><span class=\"ds-badge ds-cat\">earnings</span>",
+      "css": ".ds-badge{font-family:'Source Sans 3','Source Sans Pro',sans-serif;display:inline-block;font-size:13px;font-weight:600;padding:2px 9px;border-radius:999px;border:1px solid;margin:0 6px 6px 0}.ds-doc{color:#4FB286;border-color:#2F6B52;background:#17291F}.ds-conf{color:#E3A93B;border-color:#6B5320;background:#2A2213}.ds-inc{color:#E5675C;border-color:#6B2F2A;background:#2A1615}.ds-none{color:#9AA3AF;border-color:#3A414C}.ds-cat{color:#8DB8EE;border-color:#2F4F78;background:#172235}"
+    },
+    {
+      "name": "Conditions Panel",
+      "kind": "custom",
+      "refersTo": "coverage-band",
+      "description": "Signature: coverage verdict, head row, hatched coverage band and counted legend.",
+      "html": "<div class=\"ds-panel\"><div class=\"ds-verdict\">Low coverage: 8 fresh prices (0.1% of 5,944)</div><div class=\"ds-head\"><strong>Conditions</strong><span>Issued Dec 02, 2026 02:22 ET</span><span>5,944 stocks in 1.0s</span></div><div class=\"ds-band\" role=\"img\" aria-label=\"1,200 fresh, 300 stale, 400 not checked\"><span class=\"ds-fresh\" style=\"flex:1200\"></span><span class=\"ds-stale\" style=\"flex:300\"></span><span style=\"flex:900\"></span><span class=\"ds-other\" style=\"flex:400\"></span></div><div class=\"ds-legend\"><span><i class=\"ds-key ds-fresh\"></i>Fresh <b>1,200</b></span><span><i class=\"ds-key ds-stale\"></i>Stale <b>300</b></span><span><i class=\"ds-key ds-nokey\"></i>No premarket price <b>900</b></span><span><i class=\"ds-key ds-other\"></i>Not checked <b>400</b></span></div></div>",
+      "css": ".ds-panel{font-family:'Source Sans 3','Source Sans Pro',sans-serif;background:#1C2027;border:1px solid #2C323C;border-radius:6px;padding:18px 22px;color:#EEF1F4;font-variant-numeric:tabular-nums}.ds-verdict{font-size:20px;font-weight:600;color:#E3A93B;margin-bottom:10px}.ds-head{display:flex;flex-wrap:wrap;gap:6px 22px;align-items:baseline;font-size:14px;color:#9AA3AF;margin-bottom:14px}.ds-head strong{font-size:16px;color:#EEF1F4}.ds-band{display:flex;height:22px;border:1px solid #2C323C;border-radius:4px;overflow:hidden;background:#14171C}.ds-band span{display:block;height:100%;min-width:6px}.ds-fresh{background:#5B9BE6}.ds-stale{background:repeating-linear-gradient(135deg,#E3A93B 0 4px,#4A3A1C 4px 8px)}.ds-other{background:repeating-linear-gradient(45deg,#59616D 0 2px,#2A3039 2px 7px)}.ds-legend{display:flex;flex-wrap:wrap;gap:8px 26px;margin-top:12px;font-size:14px;color:#9AA3AF}.ds-legend b{color:#EEF1F4;font-weight:600}.ds-key{display:inline-block;width:12px;height:12px;border-radius:2px;margin-right:7px;vertical-align:-1px}.ds-nokey{border:1px solid #5A6370;background:#14171C}"
+    },
+    {
+      "name": "Gap Ramp Cells",
+      "kind": "custom",
+      "refersTo": "gap-up-strong",
+      "description": "Signature: gaps filled on five fixed temperature bands; within 5% stays unfilled.",
+      "html": "<table class=\"ds-gaps\"><tr><td style=\"background:#2F5C93\">-24.0%</td><td style=\"background:#26405F\">-8.1%</td><td>+2.3%</td><td style=\"background:#6B4321\">+12.0%</td><td style=\"background:#9A4E18\">+122.5%</td></tr></table>",
+      "css": ".ds-gaps{font-family:'Source Sans 3','Source Sans Pro',sans-serif;border-collapse:collapse;color:#EEF1F4;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}.ds-gaps td{border:1px solid #2C323C;padding:8px 10px;text-align:right;min-width:70px}.ds-gaps tr:hover td{outline:1px solid #3A414C}"
+    },
+    {
+      "name": "Write-up Panel",
+      "kind": "card",
+      "refersTo": "panel",
+      "description": "Signature: one mover's sourced write-up with numbered citations, prose at 65ch.",
+      "html": "<div class=\"ds-panel ds-wu\"><h4><span class=\"ds-sym\">AMBR</span> +122.5%</h4><div class=\"ds-name\">Amber International Holding · 1.43 at 02:16 ET</div><p>The company reported quarterly earnings with higher profitability.</p><p class=\"ds-unc\">The evidence documents the report but does not state that it caused the gap.</p><ol><li><span>E1</span><a href=\"#\">Q3 2026 earnings call summary</a></li></ol><div class=\"ds-foot\">3 news items · qwen3.5:9b, 1.7s</div></div>",
+      "css": ".ds-wu h4{margin:0 0 4px;font-size:18px}.ds-sym{font-family:ui-monospace,Consolas,monospace;letter-spacing:.02em}.ds-name{color:#9AA3AF;font-size:14px;margin-bottom:12px}.ds-wu p{max-width:65ch;font-size:16px;line-height:1.55;margin:12px 0 0}.ds-unc{color:#9AA3AF;font-size:14px!important}.ds-wu ol{margin:14px 0 0;padding:0;list-style:none;font-size:14px}.ds-wu li span{color:#9AA3AF;margin-right:8px}.ds-wu a{color:#8DB8EE;text-underline-offset:3px}.ds-wu a:hover{color:#EEF1F4}.ds-wu a:focus-visible{outline:2px solid #5B9BE6;outline-offset:2px}.ds-foot{margin-top:16px;padding-top:12px;border-top:1px solid #2C323C;font-size:13px;color:#9AA3AF}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Morning Forecast on a Night Board",
+    "overview": "Each scan reads like a weather forecast posted on a departures board before dawn: conditions and confidence first, then the outlook per mover. The ground is charcoal night, the text is bone, and colour is spent only where it carries meaning: blue for action and fresh prices, amber for stale prices and changes, a fixed blue-to-orange temperature ramp for gaps. The board refuses both the neon green/red trading terminal and the default grey Streamlit dashboard.\n\nThe system lives inside Streamlit. Every control is a standard Streamlit control (header, caption, selectbox, toggle, button, radio navigation, dataframe, expander, info/success callouts) restyled through theme options passed on the command line in `market_screener/theme.py`, so source runs and frozen bundles look identical without a config file. Custom HTML is used only for the parts Streamlit cannot draw: the Conditions panel with its coverage band, the gap-ramp legend, the write-up panel and its outcome badges. Dark is the only theme, by the user's choice; there is no light mode to keep in sync.\n\nDensity is calm, not cramped: one wide column of Conditions, then a five-to-three split of movers table and write-up, prose held to 65 characters. Data quality is always visible and never carried by colour alone.",
+    "keyCharacteristics": [
+      "Dark-only charcoal ground with one raised panel tone and one hairline border.",
+      "Forecast blue for action and freshness; board amber for staleness, warnings and rank changes.",
+      "Gaps banded on five fixed steps, so a +12% reads the same in every scan.",
+      "Stale coverage is hatched and labelled, never colour alone.",
+      "One sans with tabular figures; tickers and model ids in mono where Streamlit allows.",
+      "One 6px radius and one hairline border for every panel, table and control."
+    ],
+    "rules": [
+      {
+        "name": "The Temperature Map Rule",
+        "body": "Price gaps are shown only on the five fixed blue-to-orange bands. Green and red never encode price direction; on this board they mean research outcome (documented, incomplete).",
+        "section": "colors"
+      },
+      {
+        "name": "The Hatched Stale Rule",
+        "body": "Stale data is amber, hatched, and labelled with a count. Any state that matters for trust needs a pattern or a word in addition to its colour.",
+        "section": "colors"
+      },
+      {
+        "name": "The Amber Means Look Again Rule",
+        "body": "Amber marks staleness, low coverage, closed-market notices, and rank changes. It is never decoration.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Figures Rule",
+        "body": "Every metric, table cell, count and gap uses `font-variant-numeric: tabular-nums`.",
+        "section": "typography"
+      },
+      {
+        "name": "The 65 Character Rule",
+        "body": "Write-up prose and citation lines never run wider than 65ch.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat Board Rule",
+        "body": "Surfaces separate by tone and hairline only; nothing casts a shadow.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do pass all theming through `theme.py` theme options and its single injected stylesheet; keep every control a standard Streamlit control.",
+      "Do band gaps with `gap_fill` on the five fixed steps so a value reads the same in every scan.",
+      "Do pair every trust state with a pattern or word: hatched stale, labelled counts, aria-label on the band.",
+      "Do use tabular figures for every number and hold prose to 65ch.",
+      "Do use Action Blue, not Forecast Blue, behind white button text."
+    ],
+    "donts": [
+      "Don't use green or red for price direction; they are reserved for research outcome.",
+      "Don't add a light theme or a grey default Streamlit surface; the board is dark only, by the user's choice.",
+      "Don't add shadows or extra radii; tone, a 1px Hairline and 6px corners carry every surface.",
+      "Don't signal stale or missing data with colour alone."
+    ]
+  }
+}

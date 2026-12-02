@@ -12,6 +12,7 @@ from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener
 
 from market_screener.settings import data_directory
+from market_screener.theme import theme_flags
 
 
 def available_port() -> int:
@@ -43,6 +44,7 @@ def serve(port: int) -> None:
         "--client.showErrorDetails=none",
         # Hide developer options such as "Deploy", which do not apply to a local app.
         "--client.toolbarMode=minimal",
+        *theme_flags(),
     ]
     cli.main()
 

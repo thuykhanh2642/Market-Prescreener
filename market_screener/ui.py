@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import html
 import json
 import sqlite3
 from datetime import datetime
 from datetime import time as clock
 
+import pandas as pd
 import streamlit as st
 from pydantic import ValidationError
 
@@ -32,6 +34,16 @@ from market_screener.storage import (
     save_data_checks,
     scan_candidates,
     scan_summary,
+)
+from market_screener.theme import (
+    AMBER,
+    CSS,
+    GAP_BANDS,
+    GREEN,
+    MUTED,
+    RED,
+    SELECTED,
+    gap_fill,
 )
 
 
@@ -75,60 +87,180 @@ def premarket_open(now: datetime | None = None) -> bool:
     return local.weekday() < 5 and clock(4) <= local.time() < clock(9, 30)
 
 
-OUTCOME_BADGES = {
-    "Documented event": "green",
-    "No verified catalyst found": "gray",
-    "Conflicting evidence": "orange",
-    "Research incomplete": "red",
+OUTCOME_CLASSES = {
+    "Documented event": "ms-documented",
+    "No verified catalyst found": "ms-nocatalyst",
+    "Conflicting evidence": "ms-conflicting",
+    "Research incomplete": "ms-incomplete",
+}
+SHORT_OUTCOMES = {
+    "Documented event": "Documented",
+    "No verified catalyst found": "No catalyst found",
+    "Conflicting evidence": "Conflicting",
+    "Research incomplete": "Incomplete",
+}
+
+# Shorter names for the narrow Research column; write-ups show the full category.
+TABLE_CATEGORIES = {
+    "management_change": "management",
+    "merger_acquisition": "M&A",
+    "offering_financing": "financing",
+    "contract_partnership": "contract",
+    "analyst_action": "analyst",
+    "sector_macro": "sector",
 }
 
 
+def clock_et(value: str | None) -> str:
+    if not value:
+        return "—"
+    return datetime.fromisoformat(value).astimezone(NEW_YORK).strftime("%H:%M")
+
+
 def scan_page(settings: Settings) -> None:
-    page_intro(
-        "Premarket scan",
-        "Scan every US-listed stock for premarket movers, then research the top candidates "
-        "with your AI model.",
-        None
-        if premarket_open()
-        else "It's outside premarket hours (04:00–09:30 New York time on weekdays), so a "
-        "scan now finds no fresh prices.",
-    )
-    st.caption(
-        f"Gap at least {settings.minimum_gap:g}% · top {settings.maximum_candidates} · "
-        f"price at least ${settings.minimum_price:g} · average volume at least "
-        f"{settings.minimum_average_volume:,} · prices at most {settings.freshness_minutes} "
-        f"minutes old · model {settings.model} (set in Connections).".replace("$", "\\$")
-    )
-    research = st.toggle(
-        "Research candidates (news and AI write-ups)", value=True, key="scan_research"
-    )
-    if st.button("Run scan", type="primary", icon=":material/play_arrow:", key="run_scan"):
+    try:
+        scans = recent_scans(limit=50)
+    except (OSError, sqlite3.Error, ValueError):
+        scans = None
+
+    title, controls = st.columns([5, 5], vertical_alignment="top")
+    with title:
+        st.header("Premarket scan", anchor=False)
+        st.caption("Scan every US-listed stock, then research the biggest movers.")
+    with controls:
+        # One row for the picker and Run scan, so both 40px controls share their edges.
+        # This empty element adds Streamlit's block gap above the row, which lines the
+        # controls up with the page title; it needs no CSS of its own.
+        st.html("<div></div>")
+        picker, action = st.columns([3, 2], vertical_alignment="center")
+        chosen = None
+        if scans:
+            ids = [scan["id"] for scan in scans]
+            current = st.session_state.get("current_scan_id")
+            labels = {
+                scan["id"]: f"{eastern(scan['started_at'])} ET · "
+                f"{plural(scan['candidates'], 'candidate')}"
+                for scan in scans
+            }
+            chosen = picker.selectbox(
+                "Showing scan",
+                ids,
+                index=ids.index(current) if current in ids else 0,
+                format_func=labels.get,
+                label_visibility="collapsed",
+            )
+        run = action.button(
+            "Run scan",
+            type="primary",
+            icon=":material/play_arrow:",
+            key="run_scan",
+            width="stretch",
+        )
+        research = st.toggle("Write up movers", value=True, key="scan_research")
+    if run:
         run_scan_now(settings, research)
     if message := st.session_state.pop("scan_flash", None):
         st.info(message, icon=":material/info:")
 
-    try:
-        scans = recent_scans(limit=50)
-    except (OSError, sqlite3.Error, ValueError):
+    if scans is None:
         st.error("Saved scans could not be read. Your saved files have not been changed.")
         return
     if not scans:
+        conditions(None, settings)
         st.subheader("No scans yet", anchor=False)
-        st.write("Run a scan to see premarket movers and why they may be moving.")
+        st.write(
+            "Run a scan to check every US-listed stock's premarket price. Conditions will "
+            "show how many prices are fresh, and the biggest movers appear here with an AI "
+            "write-up of why each may be moving."
+        )
         return
     ids = [scan["id"] for scan in scans]
-    current = st.session_state.get("current_scan_id")
-    labels = {
-        scan["id"]: f"{eastern(scan['started_at'])} ET · {plural(scan['candidates'], 'candidate')}"
-        for scan in scans
-    }
-    chosen = st.selectbox(
-        "Showing scan",
-        ids,
-        index=ids.index(current) if current in ids else 0,
-        format_func=labels.get,
+    position = ids.index(chosen)
+    previous = scans[position + 1] if position + 1 < len(scans) else None
+    same_day = (
+        previous
+        and eastern(previous["started_at"])[:12] == eastern(scans[position]["started_at"])[:12]
     )
-    show_scan(chosen)
+    show_scan(chosen, settings, previous["id"] if same_day else None)
+
+
+def coverage_verdict(fresh: int, total: int, started_at: str) -> str:
+    """One line on how far to trust this scan, judged at the time it ran.
+
+    The share thresholds are a first guess, to be tuned against live premarket scans.
+    """
+    share = fresh / total if total else 0
+    figures = f"{fresh:,} fresh prices ({share:.1%} of {total:,})"
+    if not premarket_open(datetime.fromisoformat(started_at)):
+        return f"Low coverage: scanned outside premarket hours, {figures}"
+    if share >= 0.2:
+        return f"Good coverage: {figures}"
+    if share >= 0.05:
+        return f"Partial coverage: {figures}"
+    return f"Low coverage: {figures}"
+
+
+def conditions(summary: dict | None, settings: Settings) -> None:
+    """The Conditions panel: when the scan was issued and how trustworthy its prices are."""
+    session = (
+        "Premarket is open now"
+        if premarket_open()
+        else "<span class='ms-warn'>Premarket is closed now (opens 04:00 ET weekdays): "
+        "a new scan finds no fresh prices</span>"
+    )
+    filters = (
+        f"Filters: gap at least {settings.minimum_gap:g}% · top {settings.maximum_candidates} "
+        f"· price at least ${settings.minimum_price:g} · average volume at least "
+        f"{settings.minimum_average_volume:,} · fresh means at most "
+        f"{settings.freshness_minutes} minutes old"
+    )
+    if summary is None:
+        st.html(
+            f"<div class='ms-panel'><div class='ms-head'><strong>Conditions</strong>"
+            f"<span>No scan yet</span><span>{session}</span></div>"
+            f"<div class='ms-filters'>{html.escape(filters)}</div></div>"
+        )
+        return
+    counts = summary.get("status_counts") or {}
+    total = max(summary.get("universe_size") or 0, 1)
+    fresh = counts.get("Fresh", 0)
+    stale = counts.get("Stale", 0)
+    missing = counts.get("No premarket price today", 0)
+    other = total - fresh - stale - missing
+
+    def segment(css: str, count: int) -> str:
+        if not count:
+            return ""
+        return f"<span class='{css}' style='width:{100 * count / total:.3f}%'></span>"
+
+    verdict = coverage_verdict(fresh, total, summary["started_at"])
+    low = verdict.startswith("Low")
+
+    failed = summary.get("failed_batches") or 0
+    failed_note = (
+        f"<span class='ms-warn'>{plural(failed, 'quote batch')} failed, so some stocks "
+        "were not checked</span>"
+        if failed
+        else ""
+    )
+    st.html(
+        f"<div class='ms-panel'>"
+        f"<div class='ms-verdict{' ms-low' if low else ''}'>{html.escape(verdict)}</div>"
+        f"<div class='ms-head'><strong>Conditions</strong>"
+        f"<span>Issued {eastern(summary['started_at'])} ET</span>"
+        f"<span class='ms-num'>{total:,} stocks in {summary.get('seconds', 0):.1f}s</span>"
+        f"<span>{session}</span>{failed_note}</div>"
+        f"<div class='ms-band' role='img' aria-label='{fresh:,} fresh, {stale:,} stale, "
+        f"{missing:,} with no premarket price, {other:,} other'>"
+        f"{segment('ms-fresh', fresh)}{segment('ms-stale', stale)}"
+        f"{segment('ms-other', other)}</div>"
+        f"<div class='ms-legend'>"
+        f"<span><i class='ms-key ms-fresh'></i>Fresh <b>{fresh:,}</b></span>"
+        f"<span><i class='ms-key ms-stale'></i>Stale <b>{stale:,}</b></span>"
+        f"<span><i class='ms-key ms-none'></i>No premarket price <b>{missing:,}</b></span>"
+        f"<span><i class='ms-key ms-other'></i>Not checked or not a stock <b>{other:,}</b></span>"
+        f"</div><div class='ms-filters'>{html.escape(filters)}</div></div>"
+    )
 
 
 def run_scan_now(settings: Settings, research: bool) -> None:
@@ -181,89 +313,195 @@ def run_scan_now(settings: Settings, research: bool) -> None:
     st.rerun()
 
 
-def show_scan(scan_id: int) -> None:
-    summary = scan_summary(scan_id)
-    if summary is None:
-        st.warning("This scan was deleted.")
-        return
-    rows = scan_candidates(scan_id)
-    counts = summary.get("status_counts") or {}
-    columns = st.columns(5)
-    columns[0].metric("Stocks scanned", f"{summary.get('universe_size', 0):,}")
-    columns[1].metric("Fresh prices", f"{counts.get('Fresh', 0):,}")
-    columns[2].metric("Stale", f"{counts.get('Stale', 0):,}")
-    columns[3].metric("No premarket", f"{counts.get('No premarket price today', 0):,}")
-    columns[4].metric("Candidates", len(rows))
-    details = [
-        f"Started {eastern(summary['started_at'])} ET",
-        f"took {summary.get('seconds', 0):.1f}s",
-    ]
-    if summary.get("failed_batches"):
-        st.warning(
-            f"{plural(summary['failed_batches'], 'quote batch')} failed, so some stocks were "
-            "not checked."
-        )
-    filtered = summary.get("filtered_out") or {}
-    if filtered:
-        details.append(
-            "filtered out: " + ", ".join(f"{name.lower()} {n}" for name, n in filtered.items())
-        )
-    st.caption(" · ".join(details))
-    if not rows:
-        st.info("No fresh movers passed the filters in this scan.", icon=":material/info:")
-        return
+def research_label(analysis: dict | None) -> str:
+    if analysis is None:
+        return "Not researched"
+    label = SHORT_OUTCOMES.get(analysis["outcome"], analysis["outcome"])
+    category = analysis.get("category")
+    if category and category != "none":
+        label += f" · {TABLE_CATEGORIES.get(category, category.replace('_', ' '))}"
+    return label
 
-    st.subheader("Candidates", anchor=False)
-    st.dataframe(
+
+def rank_changes(rows: list[dict], previous: list[dict] | None) -> list[str]:
+    """How each mover's rank moved since the previous scan that day, in words."""
+    if previous is None:
+        return [""] * len(rows)
+    before = {item["quote"]["symbol"]: item["rank"] for item in previous}
+    changes = []
+    for item in rows:
+        old = before.get(item["quote"]["symbol"])
+        if old is None:
+            changes.append("New")
+        elif old > item["rank"]:
+            changes.append(f"Up {old - item['rank']}")
+        elif old < item["rank"]:
+            changes.append(f"Down {item['rank'] - old}")
+        else:
+            changes.append("")
+    return changes
+
+
+RESEARCH_COLOURS = {
+    "Documented": GREEN,
+    "No catalyst found": MUTED,
+    "Conflicting": AMBER,
+    "Incomplete": RED,
+    "Not researched": MUTED,
+}
+
+
+def movers_table(rows: list[dict], previous: list[dict] | None = None, picked: int = 0):
+    """The movers: gaps shaded on the fixed ramp, changes in amber, the shown row marked."""
+    changes = rank_changes(rows, previous)
+    frame = pd.DataFrame(
         [
             {
                 "#": item["rank"],
                 "Symbol": item["quote"]["symbol"],
-                "Name": item["quote"]["name"],
-                "Gap %": shown(item["quote"].get("gap_pct"), "{:+.2f}"),
-                "Price": shown(item["quote"].get("premarket_price"), "{:.2f}"),
-                "Previous close": shown(item["quote"].get("previous_close"), "{:.2f}"),
-                "Price time (ET)": eastern(item["quote"].get("premarket_time")),
-                "Avg volume": shown(item["quote"].get("average_volume"), "{:,}"),
-                "Research": (item["analysis"] or {}).get("outcome", "Not researched"),
+                **({"Change": change} if previous is not None else {}),
+                "Gap": item["quote"].get("gap_pct"),
+                "Price": item["quote"].get("premarket_price"),
+                "Time (ET)": clock_et(item["quote"].get("premarket_time")),
+                "Research": research_label(item["analysis"]),
             }
-            for item in rows
-        ],
-        hide_index=True,
-        width="stretch",
+            for item, change in zip(rows, changes, strict=True)
+        ]
     )
 
-    st.subheader("Write-ups", anchor=False)
-    st.caption(
-        "A documented event is sourced; that it caused the move is an interpretation. "
-        "Check the sources before relying on it."
+    def shade(gap):
+        fill = gap_fill(gap)
+        return f"background-color: {fill}; font-weight: 600" if fill else ""
+
+    def research(label):
+        colour = RESEARCH_COLOURS.get(str(label).split(" · ")[0], MUTED)
+        return f"color: {colour}"
+
+    def shown_row(column):
+        return [
+            f"background-color: {SELECTED}; font-weight: 700" if i == picked else ""
+            for i in range(len(column))
+        ]
+
+    styled = (
+        frame.style.map(shade, subset=["Gap"])
+        .map(research, subset=["Research"])
+        .apply(shown_row, subset=["#", "Symbol"])
+        .format({"Gap": "{:+.1f}%", "Price": "{:.2f}"}, na_rep="—")
+        .hide(axis="index")
     )
-    for item in rows:
-        write_up(item)
+    if previous is not None:
+        styled = styled.map(
+            lambda value: f"color: {AMBER}; font-weight: 600" if value else "",
+            subset=["Change"],
+        )
+    return styled
+
+
+def show_scan(scan_id: int, settings: Settings, previous_id: int | None = None) -> None:
+    summary = scan_summary(scan_id)
+    if summary is None:
+        conditions(None, settings)
+        st.warning("This scan was deleted.")
+        return
+    rows = scan_candidates(scan_id)
+    conditions(summary, settings)
+    if not rows:
+        filtered = summary.get("filtered_out") or {}
+        reason = (
+            " Filtered out: "
+            + ", ".join(f"{name.lower()} {count:,}" for name, count in filtered.items())
+            + "."
+            if filtered
+            else ""
+        )
+        st.info(f"No fresh movers passed the filters in this scan.{reason}", icon=":material/info:")
+        return
+
+    key = f"movers_{scan_id}"
+    state = st.session_state.get(key)
+    selected = state.selection.rows if state is not None else []
+    picked = selected[0] if selected and selected[0] < len(rows) else 0
+    previous = scan_candidates(previous_id) if previous_id else None
+
+    table, detail = st.columns([5, 3], gap="large")
+    with table:
+        st.html(f"<div class='ms-label'>Movers <span>{len(rows)}</span></div>")
+        ramp = " ".join(
+            f"<span><i class='ms-key' style='background:{fill}'></i>{label}</span>"
+            for (_, fill), label in zip(
+                [band for band in GAP_BANDS if band[1]],
+                ("down 20%+", "down 5–20%", "up 5–20%", "up 20%+"),
+                strict=True,
+            )
+        )
+        st.html(f"<div class='ms-ramp'>{ramp}</div>")
+        st.dataframe(
+            movers_table(rows, previous, picked),
+            hide_index=True,
+            width="stretch",
+            on_select="rerun",
+            selection_mode="single-row",
+            key=key,
+            column_config={
+                "#": st.column_config.NumberColumn(width=36),
+                "Symbol": st.column_config.TextColumn(width=64),
+                "Change": st.column_config.TextColumn(width=66),
+                "Gap": st.column_config.Column(width=76),
+                "Price": st.column_config.Column(width=60),
+                "Time (ET)": st.column_config.TextColumn(width=70),
+                "Research": st.column_config.TextColumn(width="large"),
+            },
+        )
+        st.caption(f"Showing {rows[picked]['quote']['symbol']}. Select another row to switch.")
+    with detail:
+        write_up(rows[picked])
 
 
 def write_up(item: dict) -> None:
+    """One mover's write-up: outcome, explanation, doubt about the link, and sources."""
     quote, analysis, evidence = item["quote"], item["analysis"], item["evidence"] or {}
-    with st.container(border=True):
-        gap = shown(quote.get("gap_pct"), "{:+.2f}%")
-        st.markdown(f"**{item['rank']}. {md(quote['symbol'])}** {gap} · {md(quote['name'])}")
-        if analysis is None:
-            st.caption("Not researched.")
-            return
-        color = OUTCOME_BADGES.get(analysis["outcome"], "gray")
-        badges = f":{color}-badge[{analysis['outcome']}]"
+    gap = shown(quote.get("gap_pct"), "{:+.1f}%")
+    parts = [
+        "<div class='ms-panel ms-writeup'>",
+        f"<h4><span class='ms-sym'>{html.escape(quote['symbol'])}</span> "
+        f"<span class='ms-num'>{gap}</span></h4>",
+        f"<div class='ms-name'>{html.escape(quote['name'])} · "
+        f"{shown(quote.get('premarket_price'), '{:.2f}')} at "
+        f"{clock_et(quote.get('premarket_time'))} ET</div>",
+    ]
+    if analysis is None:
+        parts.append("<p class='ms-unc'>Not researched. Run a scan with write-ups on.</p>")
+    else:
+        outcome = analysis["outcome"]
+        parts.append(
+            f"<span class='ms-badge {OUTCOME_CLASSES.get(outcome, 'ms-nocatalyst')}'>"
+            f"{html.escape(outcome)}</span>"
+        )
         if analysis.get("category") not in (None, "none"):
-            badges += f" :blue-badge[{analysis['category'].replace('_', ' ')}]"
-        st.markdown(badges)
+            parts.append(
+                f"<span class='ms-badge ms-category'>"
+                f"{html.escape(analysis['category'].replace('_', ' '))}</span>"
+            )
         if analysis.get("summary"):
-            st.markdown(md(analysis["summary"]))
+            parts.append(f"<p>{html.escape(analysis['summary'])}</p>")
         if analysis.get("uncertainty"):
-            st.caption(md(analysis["uncertainty"]))
-        for citation in analysis.get("citations") or []:
-            title = md(citation["title"])
-            st.markdown(f"- {citation['id']}: [{title}]({citation['url']})")
+            parts.append(f"<p class='ms-unc'>{html.escape(analysis['uncertainty'])}</p>")
         if analysis.get("problem"):
-            st.caption(md(analysis["problem"]))
+            parts.append(f"<p class='ms-unc'>{html.escape(analysis['problem'])}</p>")
+        citations = analysis.get("citations") or []
+        if citations:
+            parts.append("<ol>")
+            for citation in citations:
+                url = citation["url"]
+                link = (
+                    f"<a href='{html.escape(url, quote=True)}' target='_blank' "
+                    f"rel='noopener noreferrer'>{html.escape(citation['title'])}</a>"
+                    if url.startswith("https://")
+                    else html.escape(citation["title"])
+                )
+                parts.append(f"<li><span>{html.escape(citation['id'])}</span>{link}</li>")
+            parts.append("</ol>")
         notes = [plural(len(evidence.get("items") or []), "news item")]
         if evidence.get("web_search"):
             web = f"web search {evidence['web_search']}"
@@ -272,7 +510,13 @@ def write_up(item: dict) -> None:
             notes.append(web)
         if analysis.get("model"):
             notes.append(f"{analysis['model']}, {analysis.get('seconds') or 0:.1f}s")
-        st.caption(" · ".join(notes))
+        parts.append(f"<div class='ms-foot'>{html.escape(' · '.join(notes))}</div>")
+    parts.append("</div>")
+    st.html("".join(parts))
+    st.caption(
+        "A documented event is sourced; that it caused the move is an interpretation. "
+        "Check the sources before relying on it."
+    )
 
 
 def credential_input(account: str) -> None:
@@ -489,8 +733,8 @@ def history() -> None:
             [
                 {
                     "Started (ET)": eastern(scan["started_at"]),
-                    "Stocks scanned": scan["universe_size"],
-                    "Fresh prices": scan["fresh"],
+                    "Stocks scanned": shown(scan["universe_size"], "{:,}"),
+                    "Fresh prices": shown(scan["fresh"], "{:,}"),
                     "Candidates": scan["candidates"],
                     "Written up": scan["researched"],
                 }
@@ -572,8 +816,9 @@ def render() -> None:
             )
             st.stop()
     settings = st.session_state.settings
+    st.html(CSS)
     with st.sidebar:
-        st.title("Market Screener")
+        st.subheader("Market Screener", anchor=False)
         page = st.radio(
             "Workspace",
             ["Scan", "Data check", "Connections", "History"],
@@ -581,7 +826,10 @@ def render() -> None:
         )
         st.divider()
         st.caption("Write-ups")
-        st.write(f"{settings.provider.value} · {settings.model}")
+        st.html(
+            f"<div class='ms-model'>{html.escape(settings.provider.value)}"
+            f"<code>{html.escape(settings.model)}</code></div>"
+        )
         st.caption("Runs on this computer. Use the launcher window to quit the app.")
     if page == "Connections":
         connections(settings)

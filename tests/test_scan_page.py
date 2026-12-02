@@ -7,7 +7,7 @@ from streamlit.testing.v1 import AppTest
 from market_screener import pipeline
 from market_screener.diagnostics import NEW_YORK
 from market_screener.storage import save_scan
-from market_screener.ui import md, premarket_open
+from market_screener.ui import coverage_verdict, md, premarket_open, rank_changes
 from tests.test_analysis import FakeProvider, answer
 from tests.test_pipeline import news, row, scan_result
 
@@ -41,7 +41,7 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(
         pipeline, "research_candidates", fake_research(pipeline.research_candidates)
     )
-    reply = answer(explanation="Revenue rose to $13.8 million.")
+    reply = answer(explanation="Revenue rose to $13.8 million <b>fast</b>.")
     monkeypatch.setattr(pipeline, "check_model", lambda settings: (FakeProvider(reply), ""))
     return AppTest.from_file(SCRIPT, default_timeout=30)
 
@@ -57,11 +57,12 @@ def test_run_scan_shows_candidates_and_write_ups(app):
     app.run()
     app.button(key="run_scan").click().run()
     assert not app.exception
-    assert any(item.label == "Candidates" and item.value == "2" for item in app.metric)
-    text = " ".join(item.value for item in app.markdown)
-    assert "Revenue rose to \\$13.8 million." in text  # escaped, not rendered as math
-    assert "news.example/BIG" in text  # citation link
-    assert "No Yahoo news; web search not set up" in " ".join(c.value for c in app.caption)
+    page = html_text(app)
+    assert "Movers <span>2</span>" in page
+    assert "Fresh <b>2</b>" in page  # Conditions panel counts
+    # The first mover's write-up shows by default; model text is escaped, not markup.
+    assert "Revenue rose to $13.8 million &lt;b&gt;fast&lt;/b&gt;." in page
+    assert "href='https://news.example/BIG' target='_blank'" in page
 
 
 def test_missing_model_skips_write_ups_with_a_reason(app, monkeypatch):
@@ -72,7 +73,12 @@ def test_missing_model_skips_write_ups_with_a_reason(app, monkeypatch):
     app.button(key="run_scan").click().run()
     assert not app.exception
     assert any("Write-ups skipped" in item.value for item in app.info)
-    assert any(item.label == "Candidates" and item.value == "2" for item in app.metric)
+    assert "Movers <span>2</span>" in html_text(app)
+    assert "Not researched" in html_text(app)
+
+
+def html_text(app) -> str:
+    return " ".join(element.proto.body for element in app.get("html"))
 
 
 def test_premarket_hours():
@@ -84,3 +90,24 @@ def test_premarket_hours():
 
 def test_md_escapes_markdown_from_sources():
     assert md("Up $5 [link](http://x) *bold*") == "Up \\$5 \\[link\\](http://x) \\*bold\\*"
+
+
+def test_rank_changes_against_previous_scan():
+    def item(symbol, rank):
+        return {"rank": rank, "quote": {"symbol": symbol}}
+
+    now = [item("AAA", 1), item("BBB", 2), item("CCC", 3), item("DDD", 4)]
+    before = [item("BBB", 1), item("AAA", 4), item("DDD", 4)]
+    assert rank_changes(now, before) == ["Up 3", "Down 1", "New", ""]
+    assert rank_changes(now, None) == ["", "", "", ""]
+
+
+def test_coverage_verdict_uses_the_scan_time():
+    premarket = datetime(2026, 12, 2, 8, 0, tzinfo=NEW_YORK).isoformat()
+    overnight = datetime(2026, 12, 2, 2, 17, tzinfo=NEW_YORK).isoformat()
+    assert coverage_verdict(1500, 5944, premarket).startswith("Good coverage: 1,500")
+    assert coverage_verdict(400, 5944, premarket).startswith("Partial coverage")
+    assert coverage_verdict(40, 5944, premarket).startswith("Low coverage: 40")
+    assert coverage_verdict(8, 5944, overnight) == (
+        "Low coverage: scanned outside premarket hours, 8 fresh prices (0.1% of 5,944)"
+    )
