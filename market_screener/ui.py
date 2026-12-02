@@ -2,12 +2,18 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from datetime import datetime
 
 import streamlit as st
 from pydantic import ValidationError
 
 from market_screener.credentials import CredentialError, forget_key, remember_key, saved_key
-from market_screener.diagnostics import check_market_data, local_models, parse_symbols
+from market_screener.diagnostics import (
+    NEW_YORK,
+    check_market_data,
+    local_models,
+    parse_symbols,
+)
 from market_screener.settings import (
     DEFAULT_MODELS,
     Provider,
@@ -15,7 +21,37 @@ from market_screener.settings import (
     load_settings,
     save_settings,
 )
-from market_screener.storage import recent_data_checks, save_data_checks
+from market_screener.storage import (
+    delete_all_history,
+    delete_data_checks,
+    delete_scans,
+    recent_data_checks,
+    recent_scans,
+    save_data_checks,
+)
+
+
+def page_intro(title: str, purpose: str, notice: str | None = None) -> None:
+    """The same header on every page: title, one-line purpose, and any limit to know."""
+    st.header(title, anchor=False)
+    st.caption(purpose)
+    if notice:
+        st.info(notice, icon=":material/info:")
+
+
+def plural(count: int, noun: str) -> str:
+    return f"{count} {noun}{'' if count == 1 else 's'}"
+
+
+def shown(value: float | None, pattern: str) -> str:
+    """Format a number for a table, with a dash for a missing value."""
+    return "—" if value is None else pattern.format(value)
+
+
+def eastern(value: str | None) -> str:
+    if not value:
+        return "—"
+    return datetime.fromisoformat(value).astimezone(NEW_YORK).strftime("%b %d, %Y %H:%M")
 
 
 def credential_input(account: str) -> None:
@@ -49,8 +85,13 @@ def credential_input(account: str) -> None:
 
 
 def connections(settings: Settings) -> None:
-    st.header("Connections")
-    st.write("Choose where analysis runs. Cloud providers use your own API account.")
+    page_intro(
+        "Connections",
+        "Choose the model that writes up catalysts, and store API keys on this computer.",
+        "Write-ups run with Ollama only for now. Claude, OpenAI and Firecrawl keys can be "
+        "saved, but nothing uses them yet.",
+    )
+    st.subheader("AI model", anchor=False)
     provider = Provider(
         st.selectbox(
             "AI provider",
@@ -103,28 +144,28 @@ def connections(settings: Settings) -> None:
             except Exception:
                 st.error("Could not reach Ollama. Start Ollama and check its local address.")
     st.divider()
-    st.subheader("News retrieval")
-    st.write(
-        "Firecrawl will provide web search and article retrieval alongside Yahoo Finance news."
+    st.subheader("News search", anchor=False)
+    st.caption(
+        "Firecrawl will search the web when Yahoo Finance has no news for a stock. "
+        "Use your own free Firecrawl account."
     )
     credential_input("Firecrawl")
-    st.caption(
-        "Saving a key makes no external requests. Generation and Firecrawl retrieval "
-        "are not enabled in this packaging proof."
-    )
+    st.caption("Saving a key makes no requests and does not check that the key works.")
 
 
 def workbench(settings: Settings) -> None:
-    st.header("Market data check")
-    st.write("Verify premarket data availability before a broad scan.")
-    st.info(
-        "Packaging preview · This checks market data only. "
-        "Catalyst analysis and broad-universe scanning are the next milestone."
+    page_intro(
+        "Market data check",
+        "Check timestamped premarket prices for up to 10 tickers.",
+        "Full-market scans and AI write-ups run from the command line for now "
+        "(launch.py --scan --analyze) and are not in this app yet.",
     )
     with st.expander("Screening defaults"):
         st.write(
             f"Minimum gap: {settings.minimum_gap:g}% · "
-            f"Maximum candidates: {settings.maximum_candidates}"
+            f"Maximum candidates: {settings.maximum_candidates} · "
+            f"Minimum price: ${settings.minimum_price:g} · "
+            f"Minimum average volume: {settings.minimum_average_volume:,} shares"
         )
         st.write(
             f"Price freshness: {settings.freshness_minutes} minutes · "
@@ -168,8 +209,135 @@ def workbench(settings: Settings) -> None:
             "application/json",
         )
     else:
-        st.subheader("No data checks yet")
+        st.subheader("No data checks yet", anchor=False)
         st.write("Run a check to see prices, timestamps, and missing or stale data.")
+
+
+@st.dialog("Delete history?")
+def confirm_delete(kind: str, ids: list[int], counts: dict[str, int]) -> None:
+    if kind == "all":
+        st.write(
+            f"This permanently deletes {plural(counts['scans'], 'scan')} (with their write-ups "
+            f"and scan files) and {plural(counts['checks'], 'data check')}. Settings and saved "
+            "keys are kept."
+        )
+    else:
+        label = "scan" if kind == "scans" else "data check"
+        st.write(f"This permanently deletes {plural(len(ids), 'selected ' + label)}.")
+    st.write("**This can't be undone.**")
+    delete, cancel = st.columns(2)
+    if delete.button("Delete", type="primary", width="stretch"):
+        try:
+            if kind == "all":
+                delete_all_history()
+                message = "All history deleted."
+            elif kind == "scans":
+                message = f"Deleted {plural(delete_scans(ids), 'scan')}."
+            else:
+                message = f"Deleted {plural(delete_data_checks(ids), 'data check')}."
+        except (OSError, sqlite3.Error):
+            st.error("History could not be deleted. Close other copies of the app and try again.")
+            return
+        # New table keys redraw both tables with nothing selected. Clearing the old keys
+        # is not enough: the browser keeps showing the previous checkboxes.
+        st.session_state.history_version = st.session_state.get("history_version", 0) + 1
+        st.session_state.history_flash = message
+        st.rerun()
+    if cancel.button("Cancel", width="stretch"):
+        st.rerun()
+
+
+def history() -> None:
+    page_intro(
+        "History",
+        "Market scans and data checks saved on this computer. Select rows to delete them; "
+        "deleting is permanent.",
+    )
+    if message := st.session_state.pop("history_flash", None):
+        st.success(message, icon=":material/check:")
+    try:
+        scans = recent_scans()
+        checks = recent_data_checks()
+    except (OSError, sqlite3.Error, ValueError):
+        st.error("History could not be read. Your saved files have not been changed.")
+        return
+    counts = {"scans": len(scans), "checks": len(checks)}
+
+    st.subheader(f"Market scans ({len(scans)})", anchor=False)
+    if scans:
+        event = st.dataframe(
+            [
+                {
+                    "Started (ET)": eastern(scan["started_at"]),
+                    "Stocks scanned": scan["universe_size"],
+                    "Fresh prices": scan["fresh"],
+                    "Candidates": scan["candidates"],
+                    "Written up": scan["researched"],
+                }
+                for scan in scans
+            ],
+            hide_index=True,
+            width="stretch",
+            on_select="rerun",
+            selection_mode="multi-row",
+            key=f"scan_table_{st.session_state.get('history_version', 0)}",
+        )
+        chosen = [scans[i]["id"] for i in event.selection.rows]
+        if st.button(
+            f"Delete {len(chosen)} selected" if chosen else "Delete selected",
+            disabled=not chosen,
+            icon=":material/delete:",
+            key="delete_scans",
+        ):
+            confirm_delete("scans", chosen, counts)
+    else:
+        st.caption("Scans run with launch.py --scan appear here.")
+
+    st.subheader(f"Data checks ({len(checks)})", anchor=False)
+    if checks:
+        event = st.dataframe(
+            [
+                {
+                    "Checked (ET)": eastern(check.get("checked_at")),
+                    "Symbol": check.get("symbol"),
+                    "Status": check.get("status"),
+                    "Gap %": shown(check.get("gap_pct"), "{:+.2f}"),
+                    "Premarket price": shown(check.get("premarket_price"), "{:.2f}"),
+                    "Previous close": shown(check.get("previous_close"), "{:.2f}"),
+                    "Bar time (ET)": eastern(check.get("price_at")),
+                }
+                for check in checks
+            ],
+            hide_index=True,
+            width="stretch",
+            on_select="rerun",
+            selection_mode="multi-row",
+            key=f"check_table_{st.session_state.get('history_version', 0)}",
+        )
+        chosen = [checks[i]["id"] for i in event.selection.rows]
+        if st.button(
+            f"Delete {len(chosen)} selected" if chosen else "Delete selected",
+            disabled=not chosen,
+            icon=":material/delete:",
+            key="delete_checks",
+        ):
+            confirm_delete("checks", chosen, counts)
+    else:
+        st.caption("Checks from the Data check page appear here.")
+
+    st.divider()
+    st.subheader("Delete all history", anchor=False)
+    st.caption(
+        "Removes every saved scan, write-up and data check, including scan files. "
+        "Settings and saved keys are kept."
+    )
+    if st.button(
+        "Delete all history",
+        disabled=not (scans or checks),
+        icon=":material/delete_forever:",
+        key="delete_all",
+    ):
+        confirm_delete("all", [], counts)
 
 
 def render() -> None:
@@ -190,19 +358,12 @@ def render() -> None:
             "Workspace", ["Data check", "Connections", "History"], label_visibility="collapsed"
         )
         st.divider()
-        st.write(f"Analysis provider: {settings.provider.value}")
+        st.caption("Write-ups")
+        st.write(f"{settings.provider.value} · {settings.model}")
         st.caption("Runs on this computer. Use the launcher window to quit the app.")
     if page == "Connections":
         connections(settings)
     elif page == "History":
-        st.header("Data check history")
-        try:
-            rows = recent_data_checks()
-            if rows:
-                st.dataframe(rows, hide_index=True, width="stretch")
-            else:
-                st.write("Saved data checks will appear here.")
-        except Exception:
-            st.error("History could not be read. Your saved files have not been changed.")
+        history()
     else:
         workbench(settings)
