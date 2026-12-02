@@ -61,7 +61,7 @@ def main() -> None:
                 sidebar.get_by_role("link", name="Connections").click()
                 page.get_by_role("heading", name="Connections", exact=True).wait_for()
                 page.get_by_role("combobox", name="AI provider").click()
-                page.get_by_role("option", name="Claude API", exact=True).click()
+                page.get_by_role("option", name="Claude API (coming soon)", exact=True).click()
                 page.get_by_label("Claude API key", exact=True).wait_for()
                 page.screenshot(path=str(folder / "connections.png"), full_page=True)
                 page.set_viewport_size({"width": 760, "height": 1000})
