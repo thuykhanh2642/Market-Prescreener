@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Keep the portable build recipe; generated PyInstaller specs stay ignored.
+!packaging/market_screener.spec

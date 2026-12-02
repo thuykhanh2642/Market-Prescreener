@@ -1,0 +1,37 @@
+[project]
+name = "market-prescreener"
+version = "0.1.0"
+description = "Local premarket research workspace"
+requires-python = ">=3.11,<3.15"
+dependencies = [
+    "httpx>=0.28,<1",
+    "keyring>=25,<28",
+    "platformdirs>=4,<5",
+    "pydantic>=2.10,<3",
+    "streamlit>=1.50,<2",
+    "yfinance>=0.2.65,<2",
+]
+
+[dependency-groups]
+dev = [
+    "pip-audit>=2.9,<3",
+    "playwright>=1.55,<2",
+    "pyinstaller>=6.16,<7",
+    "pytest>=8,<10",
+    "ruff>=0.14,<1",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+extend-exclude = [".agents", ".cache", "build", "dist"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
