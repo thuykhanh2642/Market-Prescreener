@@ -2,7 +2,7 @@
 
 A local premarket research workspace with a portable Streamlit dashboard.
 
-**Current milestone: desktop packaging proof.** It includes AI-provider settings, optional native credential storage, Ollama model discovery, real yfinance premarket-data checks, JSON export, and SQLite diagnostic history. Broad-universe screening, Firecrawl retrieval, catalyst generation, and scheduling are not implemented yet. No simulated prices are displayed.
+It scans about 5,900 US-listed stocks for premarket movers, then has a local Ollama model write up why each top mover may be moving, citing Yahoo Finance news or, when there is none, Firecrawl web search. Scans and write-ups are saved locally. Screening criteria are adjustable on the Scan page. Scheduling and Claude/OpenAI write-ups are not implemented yet. No simulated prices are displayed.
 
 ## Development
 

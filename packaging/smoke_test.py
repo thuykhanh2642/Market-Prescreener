@@ -58,10 +58,6 @@ def main() -> None:
                 assert ground == "rgb(20, 23, 28)", f"Theme not applied: {ground}"
                 page.screenshot(path=str(folder / "scan.png"), full_page=True)
                 sidebar = page.get_by_test_id("stSidebar")
-                sidebar.get_by_role("link", name="Data check").click()
-                page.get_by_role("heading", name="Market data check", exact=True).wait_for()
-                page.get_by_text("No data checks yet", exact=True).wait_for()
-                page.screenshot(path=str(folder / "data-check.png"), full_page=True)
                 sidebar.get_by_role("link", name="Connections").click()
                 page.get_by_role("heading", name="Connections", exact=True).wait_for()
                 page.get_by_role("combobox", name="AI provider").click()
@@ -73,7 +69,7 @@ def main() -> None:
                 assert not page.locator('[data-testid="stException"]').count()
                 browser.close()
             print(
-                "PASS: isolated startup, health, dark theme, scan page, data check, "
+                "PASS: isolated startup, health, dark theme, scan page, "
                 "provider selection, narrow view"
             )
         finally:

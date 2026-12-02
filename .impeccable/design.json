@@ -359,7 +359,7 @@
       "kind": "nav",
       "refersTo": "nav-sidebar",
       "description": "Radio navigation on the Sidebar Rail with the active model below.",
-      "html": "<nav class=\"ds-nav\"><strong>Market Screener</strong><label><input type=\"radio\" name=\"p\" checked>Scan</label><label><input type=\"radio\" name=\"p\">Data check</label><label><input type=\"radio\" name=\"p\">Connections</label><label><input type=\"radio\" name=\"p\">History</label><hr><small>Write-ups</small><div class=\"ds-model\">Ollama<code>qwen3.5:9b</code></div></nav>",
+      "html": "<nav class=\"ds-nav\"><small>Market Screener</small><a aria-current=\"page\" href=\"/\">Scan</a><a href=\"/connections\">Connections</a><a href=\"/history\">History</a><hr><small>Write-ups</small><div class=\"ds-model\">Ollama<code>qwen3.5:9b</code></div></nav>",
       "css": ".ds-nav{font-family:'Source Sans 3','Source Sans Pro',sans-serif;display:flex;flex-direction:column;gap:6px;background:#0F1216;color:#EEF1F4;padding:24px;width:220px;border-right:1px solid #2C323C;font-size:14px}.ds-nav strong{font-size:18px;margin-bottom:8px}.ds-nav label{display:flex;gap:8px;align-items:center;cursor:pointer}.ds-nav label:hover{color:#8DB8EE}.ds-nav input{accent-color:#3A74BC}.ds-nav input:focus-visible{outline:2px solid #5B9BE6;outline-offset:2px}.ds-nav hr{border:0;border-top:1px solid #2C323C;width:100%;margin:14px 0}.ds-nav small{color:#9AA3AF}.ds-model code{display:block;margin-top:4px;font-family:ui-monospace,Consolas,monospace;font-size:13px;color:#9AA3AF}"
     },
     {

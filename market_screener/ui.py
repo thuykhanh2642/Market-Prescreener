@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import html
-import json
 import sqlite3
 from datetime import datetime
 from datetime import time as clock
@@ -15,8 +14,6 @@ from market_screener import pipeline
 from market_screener.credentials import CredentialError, forget_key, remember_key, saved_key
 from market_screener.diagnostics import (
     NEW_YORK,
-    check_market_data,
-    parse_symbols,
 )
 from market_screener.models import ModelListError, available_models
 from market_screener.settings import (
@@ -32,7 +29,6 @@ from market_screener.storage import (
     delete_scans,
     recent_data_checks,
     recent_scans,
-    save_data_checks,
     scan_candidates,
     scan_summary,
 )
@@ -754,55 +750,6 @@ def connections(settings: Settings) -> None:
     st.caption("Saving a key makes no requests and does not check that the key works.")
 
 
-def workbench(settings: Settings) -> None:
-    page_intro(
-        "Market data check",
-        "Check timestamped premarket prices for up to 10 tickers, using one-minute bars. "
-        f"A bar counts as fresh when it is at most {settings.freshness_minutes} minutes old. "
-        "To scan the whole market, use the Scan page.",
-    )
-    symbols = st.text_input("Symbols to check", value="AAPL, MSFT, NVDA")
-    st.caption(
-        "Up to 10 symbols for this diagnostic. Coverage applies only to the symbols entered."
-    )
-    if st.button("Check market data", type="primary"):
-        try:
-            tickers = parse_symbols(symbols)
-        except ValueError as exc:
-            st.error(str(exc))
-            return
-        outcomes = []
-        progress = st.progress(0, text="Retrieving timestamped prices…")
-        for index, ticker in enumerate(tickers):
-            outcomes.append(check_market_data(ticker, settings.freshness_minutes))
-            progress.progress(
-                (index + 1) / len(tickers), text=f"Checked {index + 1} of {len(tickers)} symbols"
-            )
-        st.session_state.data_checks = [item.model_dump(mode="json") for item in outcomes]
-        try:
-            save_data_checks(outcomes)
-        except (OSError, sqlite3.Error):
-            st.warning("Results are available for this session, but could not be saved.")
-    rows = st.session_state.get("data_checks", [])
-    if rows:
-        fresh = sum(row["status"] == "Fresh bar" for row in rows)
-        st.subheader(f"{fresh} of {len(rows)} symbols have fresh premarket bars")
-        st.dataframe(rows, hide_index=True, width="stretch")
-        st.caption(
-            "Prices are one-minute bar closes. The timestamp marks the bar; "
-            "this is not a streaming trade feed. Regular-session prices are never substituted."
-        )
-        st.download_button(
-            "Export data check",
-            json.dumps(rows, indent=2),
-            "market-data-check.json",
-            "application/json",
-        )
-    else:
-        st.subheader("No data checks yet", anchor=False)
-        st.write("Run a check to see prices, timestamps, and missing or stale data.")
-
-
 @st.dialog("Delete history?")
 def confirm_delete(kind: str, ids: list[int], counts: dict[str, int]) -> None:
     if kind == "all":
@@ -840,8 +787,7 @@ def confirm_delete(kind: str, ids: list[int], counts: dict[str, int]) -> None:
 def history() -> None:
     page_intro(
         "History",
-        "Market scans and data checks saved on this computer. Select rows to delete them; "
-        "deleting is permanent.",
+        "Scans saved on this computer. Select rows to delete them; deleting is permanent.",
     )
     if message := st.session_state.pop("history_flash", None):
         st.success(message, icon=":material/check:")
@@ -883,8 +829,12 @@ def history() -> None:
     else:
         st.caption("Scans from the Scan page or launch.py --scan appear here.")
 
-    st.subheader(f"Data checks ({len(checks)})", anchor=False)
-    if checks:
+    if checks:  # from the Data check page, which was removed; kept until deleted
+        st.subheader(f"Data checks ({len(checks)})", anchor=False)
+        st.caption(
+            "Saved by the former Data check page. Nothing adds to this list any more; "
+            "delete these when you no longer need them."
+        )
         event = st.dataframe(
             [
                 {
@@ -912,8 +862,6 @@ def history() -> None:
             key="delete_checks",
         ):
             confirm_delete("checks", chosen, counts)
-    else:
-        st.caption("Checks from the Data check page appear here.")
 
     st.divider()
     st.subheader("Delete all history", anchor=False)
@@ -937,7 +885,6 @@ def settings() -> Settings:
 
 PAGES = (
     ("pages/scan.py", "Scan", ":material/radar:"),
-    ("pages/data_check.py", "Data check", ":material/fact_check:"),
     ("pages/connections.py", "Connections", ":material/key:"),
     ("pages/history.py", "History", ":material/history:"),
 )

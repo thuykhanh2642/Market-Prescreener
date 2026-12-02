@@ -100,5 +100,7 @@ def test_history_page_empty(tmp_path, monkeypatch):
     app = AppTest.from_file(script).run()
     app.switch_page("pages/history.py").run()
     assert not app.exception
-    assert {"Market scans (0)", "Data checks (0)"} <= {item.value for item in app.subheader}
+    headings = {item.value for item in app.subheader}
+    assert "Market scans (0)" in headings
+    assert not any(h.startswith("Data checks") for h in headings)  # shown only while some exist
     assert next(b for b in app.button if b.key == "delete_all").disabled

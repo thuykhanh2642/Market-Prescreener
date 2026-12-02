@@ -178,7 +178,7 @@ A night palette: near-black neutrals, one cool action hue, one warm warning hue,
 **Character:** One plain humanist sans carries everything, with tabular figures on every number so columns of prices and counts line up; mono appears only for data identifiers (tickers in the write-up heading, the active model id in the sidebar).
 
 ### Hierarchy
-- **Headline** (Streamlit `st.header`, about 2.25rem): Page titles ("Premarket scan", "Data check", "Connections", "History"), always followed by a one-line caption via `page_intro`.
+- **Headline** (Streamlit `st.header`, about 2.25rem): Page titles ("Premarket scan", "Connections", "History"), always followed by a one-line caption via `page_intro`.
 - **Verdict** (600, 20px): The Conditions panel's one-sentence coverage verdict; amber when coverage is low.
 - **Title** (700, 18px): The write-up heading: ticker plus gap.
 - **Label** (700, 16px): In-panel labels ("Conditions", "Movers") with a muted 600-weight count beside them.
@@ -194,7 +194,7 @@ A night palette: near-black neutrals, one cool action hue, one warm warning hue,
 
 ## Layout
 
-Streamlit wide layout with a dark sidebar holding the app name, radio navigation (Scan, Data check, Connections, History) and the active write-up model. The Scan page header is two equal top-aligned halves (5 / 5). The left half holds the title and its caption. The right half starts with a spacer, then a nested 3 / 2 row, centred vertically, with the scan picker (label collapsed) beside the full-width Run scan button. Both are 40px controls and share their top and bottom edges. The "Write up movers" toggle sits on the line below, level with the title caption. Below it the Conditions panel spans the full width as the dominant region. Then a 5 / 3 split with large gap: movers label, gap-ramp legend and dataframe on the left; the selected mover's write-up panel on the right.
+Streamlit wide layout with a dark sidebar holding the app name, Streamlit page navigation (Scan, Connections, History; icons, current page highlighted) and the active write-up model. The Scan page header is two equal top-aligned halves (5 / 5). The left half holds the title and its caption. The right half starts with a spacer, then a nested 3 / 2 row, centred vertically, with the scan picker (label collapsed) beside the full-width Run scan button. Both are 40px controls and share their top and bottom edges. The "Write up movers" toggle sits on the line below, level with the title caption. Below it the Conditions panel spans the full width as the dominant region. Then a 5 / 3 split with large gap: movers label, gap-ramp legend and dataframe on the left; the selected mover's write-up panel on the right.
 
 Spacing is small and specific rather than a strict scale: panels pad 18px by 22px; header rows gap 6px vertically and 22px horizontally; legends gap 8px by 26px; vertical steps inside panels are 10 to 16px. At phone width Streamlit stacks every column in source order (title, caption, picker, full-width Run scan, toggle, Conditions, movers, write-up) and collapses the sidebar behind its toggle; the movers dataframe scrolls horizontally inside its own frame, never the page.
 
