@@ -113,6 +113,18 @@ def scan_candidates(scan_id: int, directory: Path | None = None) -> list[dict]:
     ]
 
 
+def set_scan_research(scan_id: int, status: str, directory: Path | None = None) -> None:
+    """Record how a scan's write-ups went: off, running, complete, stopped, skipped: why."""
+    with _db(directory) as connection, connection:
+        row = connection.execute("SELECT summary FROM scans WHERE id = ?", (scan_id,)).fetchone()
+        if row is None:
+            return
+        summary = {**json.loads(row[0]), "research": status}
+        connection.execute(
+            "UPDATE scans SET summary = ? WHERE id = ?", (json.dumps(summary), scan_id)
+        )
+
+
 def scan_summary(scan_id: int, directory: Path | None = None) -> dict | None:
     """A saved scan's summary (counts, timing, filters), or None if it was deleted."""
     with _db(directory) as connection:
@@ -126,7 +138,9 @@ def recent_scans(directory: Path | None = None, limit: int = 500) -> list[dict]:
     """One row per scan with its headline numbers, newest first."""
     with _db(directory) as connection:
         rows = connection.execute(
-            "SELECT s.id, s.started_at, s.summary, COUNT(c.id), COUNT(c.analysis) "
+            "SELECT s.id, s.started_at, s.summary, COUNT(c.id), "
+            "SUM(CASE WHEN c.analysis IS NOT NULL AND "
+            "json_extract(c.analysis, '$.outcome') != 'Research incomplete' THEN 1 ELSE 0 END) "
             "FROM scans s LEFT JOIN candidates c ON c.scan_id = s.id "
             "GROUP BY s.id ORDER BY s.id DESC LIMIT ?",
             (limit,),
@@ -141,7 +155,7 @@ def recent_scans(directory: Path | None = None, limit: int = 500) -> list[dict]:
                 "universe_size": details.get("universe_size"),
                 "fresh": (details.get("status_counts") or {}).get("Fresh", 0),
                 "candidates": candidates,
-                "researched": researched,
+                "researched": researched or 0,
             }
         )
     return scans

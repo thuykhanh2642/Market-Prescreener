@@ -34,6 +34,7 @@ class Settings(BaseModel):
     minimum_price: float = Field(default=1.0, ge=0, le=10_000, allow_inf_nan=False)
     minimum_average_volume: int = Field(default=100_000, ge=0, le=1_000_000_000)
     web_search_max_credits: int = Field(default=20, ge=0, le=1_000)  # per scan
+    write_ups: bool = True  # research the movers after each scan
     freshness_minutes: int = Field(default=5, ge=1, le=60)
     news_lookback_hours: int = Field(default=24, ge=1, le=168)
 

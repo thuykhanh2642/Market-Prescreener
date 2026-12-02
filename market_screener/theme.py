@@ -91,6 +91,20 @@ html {{ scrollbar-color: #3A414C {GROUND}; }}
 .ms-label {{ font-size: 16px; font-weight: 700; color: {TEXT}; margin: 6px 0 8px; }}
 .ms-label span {{ color: {MUTED}; font-weight: 600; margin-left: 6px;
   font-variant-numeric: tabular-nums; }}
+.ms-ref {{ font-size: 13px; color: {MUTED}; margin: -4px 0 14px; max-width: 90ch; }}
+.ms-session {{ font-size: 13px; color: {MUTED}; margin: -6px 0 2px; }}
+.ms-session.ms-warn {{ color: {AMBER}; }}
+.ms-alert {{ border: 1px solid #6B5320; background: #2A2213; color: {AMBER}; border-radius: 6px;
+  padding: 10px 14px; font-size: 15px; font-weight: 600; }}
+.ms-sub {{ margin: 16px 0 0; font-size: 14px; font-weight: 700; color: {TEXT}; }}
+.ms-writeup .ms-sub + ol {{ margin-top: 6px; }}
+[data-testid="stSidebarNav"] a:focus-visible {{ outline: 2px solid {BLUE};
+  outline-offset: 2px; }}
+[data-testid="stSidebar"][data-collapsed="true"] {{ visibility: hidden; }}
+button:focus-visible {{ outline: 2px solid {BLUE} !important; outline-offset: 2px; }}
+.ms-session code {{ font-family: ui-monospace, Consolas, monospace; font-size: 12px;
+  color: {TEXT}; background: none; padding: 0; white-space: nowrap; }}
+button:disabled, button:disabled p, button:disabled span {{ color: {MUTED} !important; }}
 .ms-model {{ color: {TEXT}; font-size: 15px; }}
 .ms-model code {{ display: block; margin-top: 4px; font-family: ui-monospace, Consolas,
   monospace; font-size: 13px; color: {MUTED}; background: none; padding: 0; }}
@@ -102,7 +116,8 @@ html {{ scrollbar-color: #3A414C {GROUND}; }}
 .ms-key.ms-none {{ border: 1px solid #5A6370; background: {GROUND}; }}
 .ms-filters {{ margin-top: 10px; font-size: 13px; color: {MUTED}; }}
 .ms-ramp {{ display: flex; gap: 14px; font-size: 13px; color: {MUTED}; flex-wrap: wrap; }}
-.ms-writeup h4 {{ margin: 0 0 4px; font-size: 18px; color: {TEXT}; }}
+.ms-writeup h3 {{ margin: 0 0 4px; padding: 0; font-size: 21px; font-weight: 700;
+  color: {TEXT}; }}
 .ms-writeup .ms-sym {{ font-family: ui-monospace, Consolas, monospace; letter-spacing: .02em; }}
 .ms-writeup .ms-name {{ color: {MUTED}; font-size: 14px; margin-bottom: 12px; }}
 .ms-writeup p {{ max-width: 65ch; font-size: 16px; line-height: 1.55; margin: 12px 0 0; }}

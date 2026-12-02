@@ -169,3 +169,14 @@ def test_pipeline_without_key_labels_not_set_up(tmp_path):
         scan_id, result, Settings(), FakeProvider(answer()), directory=tmp_path, news=news
     )
     assert analyses[0].problem == "No Yahoo news; web search not set up"
+
+
+def test_zero_credit_cap_turns_web_search_off(tmp_path):
+    search, post = searcher(tmp_path, ok(), cap=0)
+    with pytest.raises(SearchError) as error:
+        search.search("ACME", "Acme Corp", 24)
+    assert error.value.status == SearchStatus.OFF and post.bodies == []
+    evidence = EvidenceSet(symbol="ACME", retrieved_at=NOW, complete=True, web_search="off")
+    result = analyze(MOVE, evidence, FakeProvider(answer()))
+    assert result.outcome == Outcome.NO_CATALYST  # a setting, not a failure
+    assert "web search is off" in result.problem

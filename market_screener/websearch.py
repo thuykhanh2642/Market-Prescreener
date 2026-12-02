@@ -34,6 +34,7 @@ NAME_NOISE = re.compile(
 class SearchStatus(StrEnum):
     SEARCHED = "searched"
     NOT_SET_UP = "not set up"
+    OFF = "off"  # the credit cap is 0, so web search is turned off
     CAPPED = "skipped: credit cap reached"
     OUT_OF_CREDITS = "out of credits"
     KEY_REJECTED = "key rejected"
@@ -112,6 +113,8 @@ class FirecrawlSearch:
                 return json.loads(cached.read_text("utf-8"))
             except ValueError:
                 cached.unlink(missing_ok=True)
+        if self.max_credits == 0:
+            raise SearchError(SearchStatus.OFF)
         if self.credits_used + CREDITS_PER_SEARCH > self.max_credits:
             raise SearchError(SearchStatus.CAPPED)
         try:

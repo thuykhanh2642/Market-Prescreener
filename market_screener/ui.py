@@ -10,7 +10,7 @@ import pandas as pd
 import streamlit as st
 from pydantic import ValidationError
 
-from market_screener import pipeline
+from market_screener import runner
 from market_screener.credentials import CredentialError, forget_key, remember_key, saved_key
 from market_screener.diagnostics import (
     NEW_YORK,
@@ -119,46 +119,33 @@ def scan_page(settings: Settings) -> None:
         scans = recent_scans(limit=50)
     except (OSError, sqlite3.Error, ValueError):
         scans = None
+    running = runner.busy()
 
-    title, controls = st.columns([5, 5], vertical_alignment="top")
+    # Running a new scan lives top right with its options; viewing a saved scan lives
+    # next to the results it changes, further down.
+    title, action = st.columns([3, 2], vertical_alignment="top")
     with title:
         st.header("Premarket scan", anchor=False)
         st.caption("Scan every US-listed stock, then research the biggest movers.")
-    with controls:
-        # One row for the picker and Run scan, so both 40px controls share their edges.
-        # This empty element adds Streamlit's block gap above the row, which lines the
-        # controls up with the page title; it needs no CSS of its own.
-        st.html("<div></div>")
-        picker, action = st.columns([3, 2], vertical_alignment="center")
-        chosen = None
-        if scans:
-            ids = [scan["id"] for scan in scans]
-            current = st.session_state.get("current_scan_id")
-            labels = {
-                scan["id"]: f"{eastern(scan['started_at'])} ET · "
-                f"{plural(scan['candidates'], 'candidate')}"
-                for scan in scans
-            }
-            chosen = picker.selectbox(
-                "Showing scan",
-                ids,
-                index=ids.index(current) if current in ids else 0,
-                format_func=labels.get,
-                label_visibility="collapsed",
-            )
-        run = action.button(
+    with action:
+        run = st.button(
             "Run scan",
             type="primary",
             icon=":material/play_arrow:",
             key="run_scan",
             width="stretch",
+            disabled=running,
         )
-        toggle, adjust = st.columns([3, 2], vertical_alignment="center")
-        research = toggle.toggle("Write up movers", value=True, key="scan_research")
-        with adjust.popover("Screening settings", icon=":material/tune:", width="stretch"):
+        st.html(market_hours_note())
+        option, adjust = st.columns([3, 2], vertical_alignment="center")
+        option.html(write_up_note(settings))
+        with adjust.popover("Scan settings", icon=":material/tune:", width="stretch"):
             screening_settings(settings)
-    if run:
-        run_scan_now(settings, research)
+    if run and not running:
+        keys = st.session_state.get("session_keys", {})
+        runner.start_scan(settings, settings.write_ups, keys.get("Firecrawl"))
+        st.rerun()
+    job_status()
     if message := st.session_state.pop("scan_flash", None):
         st.info(message, icon=":material/info:")
 
@@ -174,7 +161,90 @@ def scan_page(settings: Settings) -> None:
             "write-up of why each may be moving."
         )
         return
+    chosen = scan_picker(scans)
     show_scan(chosen, settings, previous_with_movers(scans, chosen))
+
+
+def ago(value: str, now: datetime | None = None) -> str:
+    """How long ago a timestamp was, in words: 'just now', '12 min ago', '2 h 7 min ago'."""
+    minutes = int(
+        ((now or datetime.now(NEW_YORK)) - datetime.fromisoformat(value)).total_seconds() // 60
+    )
+    if minutes < 1:
+        return "just now"
+    if minutes < 60:
+        return f"{minutes} min ago"
+    if minutes < 24 * 60:
+        hours, rest = divmod(minutes, 60)
+        return f"{hours} h {rest} min ago" if rest else f"{hours} h ago"
+    return plural(minutes // (24 * 60), "day") + " ago"
+
+
+def write_up_note(settings: Settings) -> str:
+    """Who writes up the movers after a scan, or that write-ups are off (set in Scan settings)."""
+    if not settings.write_ups:
+        return "<div class='ms-session'>Write-ups are off for new scans</div>"
+    return (
+        f"<div class='ms-session'>Write-ups by {html.escape(settings.provider.value)}: "
+        f"<code>{html.escape(settings.model)}</code></div>"
+    )
+
+
+def market_hours_note(now: datetime | None = None) -> str:
+    if premarket_open(now):
+        return "<div class='ms-session'>Premarket is open now · closes 09:30 ET</div>"
+    return (
+        "<div class='ms-session ms-warn'>Premarket is closed (04:00–09:30 ET weekdays): "
+        "a scan now finds no fresh prices</div>"
+    )
+
+
+def scan_picker(scans: list[dict]) -> int:
+    """Which saved scan the results below show; newest first."""
+    ids = [scan["id"] for scan in scans]
+    current = st.session_state.get("current_scan_id")
+    labels = {
+        scan["id"]: f"{eastern(scan['started_at'])} ET · {plural(scan['candidates'], 'mover')}"
+        f" · {ago(scan['started_at'])}"
+        for scan in scans
+    }
+    picker, _ = st.columns([2, 3])
+    return picker.selectbox(
+        "Showing scan",
+        ids,
+        index=ids.index(current) if current in ids else 0,
+        format_func=labels.get,
+        help="Pick a saved scan to view. Older scans are also listed on History.",
+    )
+
+
+@st.fragment(run_every=1.0)
+def job_status(compact: bool = False) -> None:
+    """Live progress of a background scan; redraws the app once when it finishes."""
+    job = runner.current()
+    if job is None:
+        return
+    if job.finished:
+        if st.session_state.get("seen_job") != job.id:
+            st.session_state.seen_job = job.id
+            if job.scan_id:
+                st.session_state.current_scan_id = job.scan_id
+            if job.error or job.note:
+                st.session_state.scan_flash = job.error or job.note
+            st.rerun(scope="app")
+        return
+    if job.total:
+        progress = f"{job.stage}: {job.done} of {job.total}"
+        fraction = min(job.done / job.total, 1.0)
+    else:
+        progress, fraction = job.stage, 0.0
+    if compact:
+        st.caption(f"Scan running · {progress}")
+        return
+    st.progress(fraction, text=progress)
+    if job.recent:
+        st.caption("Latest: " + " · ".join(job.recent))
+    st.caption("It keeps running while you use the app. Results fill in as each finishes.")
 
 
 SCREEN_FILTERS = (
@@ -184,58 +254,106 @@ SCREEN_FILTERS = (
     "minimum_average_volume",
     "freshness_minutes",
 )
+SCAN_SETTINGS = (*SCREEN_FILTERS, "write_ups", "news_lookback_hours", "web_search_max_credits")
+
+
+def load_defaults() -> None:
+    """Fill the settings form with the defaults; nothing is saved until Save."""
+    for name in SCAN_SETTINGS:
+        st.session_state.pop(f"ss_{name}", None)
+    st.session_state.ss_defaults = True
 
 
 def screening_settings(settings: Settings) -> None:
-    """Edit the scan filters; they apply to the next scan and are saved on this computer."""
+    """Edit the next scan's settings; saved on this computer when you press Save."""
+    base = Settings() if st.session_state.get("ss_defaults") else settings
     with st.form("screening"):
-        values = {
-            "minimum_gap": st.number_input(
-                "Minimum gap, up or down (%)",
-                0.0,
-                1000.0,
-                float(settings.minimum_gap),
-                0.5,
-            ),
-            "maximum_candidates": st.number_input(
-                "Movers to keep (top by gap)", 1, 100, settings.maximum_candidates
-            ),
-            "minimum_price": st.number_input(
-                "Minimum premarket price (USD)",
-                0.0,
-                10000.0,
-                float(settings.minimum_price),
-                0.5,
-            ),
-            "minimum_average_volume": st.number_input(
-                "Minimum average daily volume (shares)",
-                0,
-                1_000_000_000,
-                settings.minimum_average_volume,
-                10_000,
-            ),
-            "freshness_minutes": st.number_input(
-                "Fresh means a price at most this old (minutes)",
+        filters, research = st.columns(2, gap="medium")
+        with filters:
+            st.html("<div class='ms-label'>Which movers</div>")
+            values = {
+                "minimum_gap": st.number_input(
+                    "Minimum gap, up or down (%)",
+                    0.0,
+                    1000.0,
+                    float(base.minimum_gap),
+                    0.5,
+                    key="ss_minimum_gap",
+                    help="How far the premarket price must be from yesterday's close.",
+                ),
+                "maximum_candidates": st.number_input(
+                    "Movers to keep",
+                    1,
+                    100,
+                    base.maximum_candidates,
+                    key="ss_maximum_candidates",
+                    help="The biggest moves are kept and researched; the rest are counted.",
+                ),
+                "minimum_price": st.number_input(
+                    "Minimum premarket price (USD)",
+                    0.0,
+                    10000.0,
+                    float(base.minimum_price),
+                    0.5,
+                    key="ss_minimum_price",
+                    help="Skips penny stocks.",
+                ),
+                "minimum_average_volume": st.number_input(
+                    "Minimum average daily volume (shares)",
+                    0,
+                    1_000_000_000,
+                    base.minimum_average_volume,
+                    10_000,
+                    key="ss_minimum_average_volume",
+                    help="Three-month average. Skips thinly traded stocks.",
+                ),
+                "freshness_minutes": st.number_input(
+                    "Fresh price: at most this old (minutes)",
+                    1,
+                    60,
+                    base.freshness_minutes,
+                    key="ss_freshness_minutes",
+                    help="Older premarket prices count as stale and are not ranked.",
+                ),
+            }
+        with research:
+            st.html("<div class='ms-label'>Research</div>")
+            values["write_ups"] = st.checkbox(
+                "Write up movers after each scan",
+                value=base.write_ups,
+                key="ss_write_ups",
+                help="Fetch news for the movers and have your AI model write up each one.",
+            )
+            values["news_lookback_hours"] = st.number_input(
+                "News from the last (hours)",
                 1,
-                60,
-                settings.freshness_minutes,
-            ),
-            "news_lookback_hours": st.number_input(
-                "News lookback (hours)", 1, 168, settings.news_lookback_hours
-            ),
-            "web_search_max_credits": st.number_input(
-                "Firecrawl credits per scan, at most", 0, 1000, settings.web_search_max_credits
-            ),
-        }
-        st.caption("Changes apply to the next scan. Saved scans keep the filters they used.")
+                168,
+                base.news_lookback_hours,
+                key="ss_news_lookback_hours",
+            )
+            values["web_search_max_credits"] = st.number_input(
+                "Firecrawl credits per scan, at most",
+                0,
+                1000,
+                base.web_search_max_credits,
+                key="ss_web_search_max_credits",
+                help="Web search runs only for movers with no Yahoo Finance news. "
+                "0 turns web search off.",
+            )
+            if values["web_search_max_credits"] == 0:
+                st.caption("Web search is off for scans.")
         save, reset = st.columns(2)
         saved = save.form_submit_button("Save", type="primary", width="stretch")
-        restored = reset.form_submit_button("Reset to defaults", width="stretch")
-    if not (saved or restored):
+        reset.form_submit_button("Load defaults", width="stretch", on_click=load_defaults)
+        st.caption(
+            "Defaults loaded: press Save to use them."
+            if st.session_state.get("ss_defaults")
+            else "Applies to the next scan. Saved scans keep the settings they used."
+        )
+    if not saved:
         return
-    defaults = Settings().model_dump(include=set(values))
     try:
-        updated = Settings(**{**settings.model_dump(), **(defaults if restored else values)})
+        updated = Settings(**{**settings.model_dump(), **values})
         save_settings(updated)
     except (ValidationError, ValueError):
         st.error("Check the values: each must be within the range shown.")
@@ -244,9 +362,8 @@ def screening_settings(settings: Settings) -> None:
         st.error("Settings could not be saved. Check permissions for your app data folder.")
         return
     st.session_state.settings = updated
-    st.session_state.scan_flash = (
-        "Screening settings reset to defaults." if restored else "Screening settings saved."
-    ) + " They apply to the next scan."
+    st.session_state.ss_defaults = False
+    st.session_state.scan_flash = "Scan settings saved. They apply to the next scan."
     st.rerun()
 
 
@@ -265,6 +382,9 @@ def previous_with_movers(scans: list[dict], scan_id: int) -> int | None:
     return None
 
 
+GOOD_COVERAGE, PARTIAL_COVERAGE = 0.4, 0.15
+
+
 def coverage_verdict(fresh: int, stale: int, started_at: str) -> str:
     """One line on how far to trust this scan, judged at the time it ran.
 
@@ -273,15 +393,17 @@ def coverage_verdict(fresh: int, stale: int, started_at: str) -> str:
     Thresholds: first live scan (05:23 ET, Dec 2 2026) was 17.5%. Retune with more scans.
     """
     if not premarket_open(datetime.fromisoformat(started_at)):
+        if not fresh:
+            return "No coverage: scanned outside premarket hours"
         return f"Low coverage: scanned outside premarket hours, {fresh:,} fresh prices"
     priced = fresh + stale
     if not priced:
         return "No coverage: no stock had a premarket price yet"
     share = fresh / priced
     figures = f"{fresh:,} of {priced:,} premarket prices are fresh ({share:.0%})"
-    if share >= 0.4:
+    if share >= GOOD_COVERAGE:
         return f"Good coverage: {figures}"
-    if share >= 0.15:
+    if share >= PARTIAL_COVERAGE:
         return f"Partial coverage: {figures}"
     return f"Low coverage: {figures}"
 
@@ -296,25 +418,20 @@ def filters_line(filters: dict) -> str:
 
 
 def conditions(summary: dict | None, settings: Settings) -> None:
-    """The Conditions panel: when the scan was issued and how trustworthy its prices are."""
-    session = (
-        "Premarket is open now"
-        if premarket_open()
-        else "<span class='ms-warn'>Premarket is closed now (opens 04:00 ET weekdays): "
-        "a new scan finds no fresh prices</span>"
-    )
-    filters = filters_line(
-        (summary or {}).get("filters") or settings.model_dump(include=set(SCREEN_FILTERS))
-    )
-    if summary is not None and not summary.get("filters"):
-        filters += " (current settings; this scan did not record its own)"
+    """The Conditions panel: when the scan ran and how trustworthy its prices are."""
     if summary is None:
+        filters = filters_line(settings.model_dump(include=set(SCREEN_FILTERS)))
         st.html(
-            f"<div class='ms-panel'><div class='ms-head'><strong>Conditions</strong>"
-            f"<span>No scan yet</span><span>{session}</span></div>"
+            "<div class='ms-panel'><div class='ms-head'><strong>Conditions</strong>"
+            "<span>No scan yet</span></div>"
             f"<div class='ms-filters'>{html.escape(filters)}</div></div>"
         )
         return
+    filters = (
+        filters_line(summary["filters"])
+        if summary.get("filters")
+        else "Filters: not recorded for this scan"
+    )
     counts = summary.get("status_counts") or {}
     total = max(summary.get("universe_size") or 0, 1)
     fresh = counts.get("Fresh", 0)
@@ -328,8 +445,17 @@ def conditions(summary: dict | None, settings: Settings) -> None:
         return f"<span class='{css}' style='width:{100 * count / total:.3f}%'></span>"
 
     verdict = coverage_verdict(fresh, stale, summary["started_at"])
-    low = verdict.startswith("Low")
-
+    low = verdict.startswith(("Low", "No"))
+    recorded = (summary.get("filters") or {}).get("freshness_minutes")
+    fresh_minutes = recorded or settings.freshness_minutes
+    started = datetime.fromisoformat(summary["started_at"])
+    old = fresh and (datetime.now(NEW_YORK) - started).total_seconds() > 15 * 60
+    age = (
+        f"<span class='ms-warn'>Scanned {ago(summary['started_at'])}: prices have moved "
+        "since</span>"
+        if old
+        else f"<span>Scanned {ago(summary['started_at'])}</span>"
+    )
     failed = summary.get("failed_batches") or 0
     failed_note = (
         f"<span class='ms-warn'>{plural(failed, 'quote batch')} failed, so some stocks "
@@ -340,10 +466,15 @@ def conditions(summary: dict | None, settings: Settings) -> None:
     st.html(
         f"<div class='ms-panel'>"
         f"<div class='ms-verdict{' ms-low' if low else ''}'>{html.escape(verdict)}</div>"
+        f"<div class='ms-ref'>Coverage is the share of stocks with a premarket price today "
+        f"whose price is at most {fresh_minutes:g} minutes old"
+        f"{'' if recorded else ' (current setting)'}: good from "
+        f"{GOOD_COVERAGE:.0%}, partial from {PARTIAL_COVERAGE:.0%}. It rises toward the open."
+        f"</div>"
         f"<div class='ms-head'><strong>Conditions</strong>"
-        f"<span>Issued {eastern(summary['started_at'])} ET</span>"
+        f"<span>{eastern(summary['started_at'])} ET</span>{age}"
         f"<span class='ms-num'>{total:,} stocks in {summary.get('seconds', 0):.1f}s</span>"
-        f"<span>{session}</span>{failed_note}</div>"
+        f"{failed_note}</div>"
         f"<div class='ms-band' role='img' aria-label='{fresh:,} fresh, {stale:,} stale, "
         f"{missing:,} with no premarket price, {other:,} other'>"
         f"{segment('ms-fresh', fresh)}{segment('ms-stale', stale)}"
@@ -352,59 +483,9 @@ def conditions(summary: dict | None, settings: Settings) -> None:
         f"<span><i class='ms-key ms-fresh'></i>Fresh <b>{fresh:,}</b></span>"
         f"<span><i class='ms-key ms-stale'></i>Stale <b>{stale:,}</b></span>"
         f"<span><i class='ms-key ms-none'></i>No premarket price <b>{missing:,}</b></span>"
-        f"<span><i class='ms-key ms-other'></i>Not checked or not a stock <b>{other:,}</b></span>"
+        f"<span><i class='ms-key ms-other'></i>Not a stock or not checked <b>{other:,}</b></span>"
         f"</div><div class='ms-filters'>{html.escape(filters)}</div></div>"
     )
-
-
-def run_scan_now(settings: Settings, research: bool) -> None:
-    """Run a scan with live progress, then redraw the page showing its results."""
-    with st.status("Scanning the market…", expanded=True) as status:
-        bar = st.progress(0.0, text="Loading the stock list…")
-
-        def scanned(done: int, total: int) -> None:
-            bar.progress(done / total, text=f"Fetched {done} of {total} quote batches")
-
-        try:
-            result, scan_id, _ = pipeline.scan_and_save(settings, on_progress=scanned)
-        except Exception:
-            status.update(label="Scan failed", state="error")
-            st.error("The scan could not run. Check your internet connection and try again.")
-            return
-        st.session_state.current_scan_id = scan_id
-        fresh = result.status_counts.get("Fresh", 0)
-        st.write(
-            f"Scanned {result.universe_size:,} stocks in {result.seconds:.1f}s: "
-            f"{fresh:,} fresh prices, {plural(len(result.candidates), 'candidate')}."
-        )
-        if research and result.candidates:
-            provider, problem = pipeline.check_model(settings)
-            if provider is None:
-                st.session_state.scan_flash = (
-                    f"Write-ups skipped: {problem} Set the model in Connections."
-                )
-            else:
-                keys = st.session_state.get("session_keys", {})
-                search = pipeline.web_searcher(settings, keys.get("Firecrawl"))
-                total = len(result.candidates)
-                status.update(label=f"Researching {plural(total, 'candidate')}…")
-                done: list[str] = []
-
-                def researched(row, evidence, analysis) -> None:
-                    done.append(row.symbol)
-                    bar.progress(len(done) / total, text=f"Researched {len(done)} of {total}")
-                    st.write(f"{row.symbol} {row.gap_pct:+.2f}%: {analysis.outcome.value}")
-
-                bar.progress(0.0, text=f"Researched 0 of {total}")
-                pipeline.research_candidates(
-                    scan_id, result, settings, provider, on_result=researched, search=search
-                )
-                if search:
-                    st.session_state.scan_flash = (
-                        f"Web search used {plural(search.credits_used, 'Firecrawl credit')}."
-                    )
-        status.update(label="Scan complete", state="complete")
-    st.rerun()
 
 
 def research_label(analysis: dict | None) -> str:
@@ -481,7 +562,7 @@ def movers_table(rows: list[dict], previous: list[dict] | None = None, picked: i
         frame.style.map(shade, subset=["Gap"])
         .map(research, subset=["Research"])
         .apply(shown_row, subset=["#", "Symbol"])
-        .format({"Gap": "{:+.1f}%", "Price": "{:.2f}"}, na_rep="—")
+        .format({"Gap": "{:+.1f}%", "Price": "{:,.2f}"}, na_rep="—")
         .hide(axis="index")
     )
     if previous is not None:
@@ -490,6 +571,50 @@ def movers_table(rows: list[dict], previous: list[dict] | None = None, picked: i
             subset=["Change"],
         )
     return styled
+
+
+def not_researched_reason(status: str | None, running: bool) -> str:
+    """Why a mover has no write-up, from the scan's recorded research status."""
+    if running:
+        return "Being written up now. It appears here when it is done."
+    if status == "off":
+        return "Write-ups were off for this scan."
+    if status and status.startswith("skipped:"):
+        return f"Write-ups were skipped: {status.removeprefix('skipped:').strip()}"
+    return "Not written up: the write-ups stopped before this mover. Use Research remaining."
+
+
+def research_notice(scan_id: int, summary: dict, rows: list[dict], settings: Settings) -> None:
+    """Say when write-ups are incomplete and offer to finish them."""
+    status = summary.get("research")
+    job = runner.current()
+    running = runner.busy() and job is not None and job.scan_id == scan_id
+    missing = sum(1 for item in rows if item["analysis"] is None)
+    retry = sum(1 for item in rows if runner.needs_research(item))
+    # A scan run with write-ups off is complete as it is; only offer to finish real gaps.
+    if not retry or running or (status == "off" and retry == missing):
+        return
+    if status and status.startswith("skipped:"):
+        text = f"Write-ups were skipped: {status.removeprefix('skipped:').strip()}"
+    elif missing:
+        text = f"Write-ups stopped after {len(rows) - missing} of {plural(len(rows), 'mover')}."
+    else:
+        text = (
+            f"{plural(retry, 'write-up')} could not finish. Retry "
+            f"{'it' if retry == 1 else 'them'} after fixing web search or the model."
+        )
+    note, button = st.columns([4, 1], vertical_alignment="center")
+    note.html(f"<div class='ms-alert'>{html.escape(text)}</div>")
+    if button.button(
+        f"Research remaining {retry}" if missing else f"Retry {retry}",
+        icon=":material/refresh:",
+        key=f"research_remaining_{scan_id}",
+        disabled=runner.busy(),
+        width="stretch",
+    ):
+        keys = st.session_state.get("session_keys", {})
+        runner.start_research(scan_id, settings, keys.get("Firecrawl"))
+        st.rerun()
 
 
 def show_scan(scan_id: int, settings: Settings, previous_id: int | None = None) -> None:
@@ -501,6 +626,15 @@ def show_scan(scan_id: int, settings: Settings, previous_id: int | None = None) 
     rows = scan_candidates(scan_id)
     conditions(summary, settings)
     if not rows:
+        started = datetime.fromisoformat(summary["started_at"])
+        if not premarket_open(started):
+            st.info(
+                f"Scanned at {clock_et(summary['started_at'])} ET, outside premarket hours "
+                "(04:00–09:30 ET weekdays), so no prices were fresh. Run a scan during "
+                "premarket.",
+                icon=":material/schedule:",
+            )
+            return
         filtered = summary.get("filtered_out") or {}
         reason = (
             " Filtered out: "
@@ -511,6 +645,7 @@ def show_scan(scan_id: int, settings: Settings, previous_id: int | None = None) 
         )
         st.info(f"No fresh movers passed the filters in this scan.{reason}", icon=":material/info:")
         return
+    research_notice(scan_id, summary, rows, settings)
 
     key = f"movers_{scan_id}"
     # Clicking any cell picks its row. Clicking the same cell again clears Streamlit's
@@ -521,19 +656,12 @@ def show_scan(scan_id: int, settings: Settings, previous_id: int | None = None) 
         st.session_state[f"picked_{scan_id}"] = cells[0][0]
     picked = st.session_state.get(f"picked_{scan_id}", 0)
     previous = scan_candidates(previous_id) if previous_id else None
+    job = runner.current()
+    running = runner.busy() and job is not None and job.scan_id == scan_id
 
     table, detail = st.columns([5, 3], gap="large")
     with table:
         st.html(f"<div class='ms-label'>Movers <span>{len(rows)}</span></div>")
-        ramp = " ".join(
-            f"<span><i class='ms-key' style='background:{fill}'></i>{label}</span>"
-            for (_, fill), label in zip(
-                [band for band in GAP_BANDS if band[1]],
-                ("down 20%+", "down 5–20%", "up 5–20%", "up 20%+"),
-                strict=True,
-            )
-        )
-        st.html(f"<div class='ms-ramp'>{ramp}</div>")
         st.dataframe(
             movers_table(rows, previous, picked),
             hide_index=True,
@@ -542,34 +670,53 @@ def show_scan(scan_id: int, settings: Settings, previous_id: int | None = None) 
             selection_mode="single-cell",
             key=key,
             column_config={
-                "#": st.column_config.NumberColumn(width=36),
+                "#": st.column_config.NumberColumn(width=36, help="Rank by size of gap"),
                 "Symbol": st.column_config.TextColumn(width=64),
-                "Change": st.column_config.TextColumn(width=66),
+                "Change": st.column_config.TextColumn(
+                    width=66, help="Rank change since this morning's previous scan with movers"
+                ),
                 "Gap": st.column_config.Column(width=76),
                 "Price": st.column_config.Column(width=60),
-                "Time (ET)": st.column_config.TextColumn(width=70),
+                "Time (ET)": st.column_config.TextColumn(width=70, help="When the price was set"),
                 "Research": st.column_config.TextColumn(width="large"),
             },
         )
+        ramp = " ".join(
+            f"<span><i class='ms-key' style='background:{fill}'></i>{label}</span>"
+            for (_, fill), label in zip(
+                [band for band in GAP_BANDS if band[1]],
+                ("down 20%+", "down 5–20%", "up 5–20%", "up 20%+"),
+                strict=True,
+            )
+        )
+        st.html(f"<div class='ms-ramp'>Gap: {ramp}</div>")
         st.caption(f"Showing {rows[picked]['quote']['symbol']}. Click any row to switch.")
     with detail:
-        write_up(rows[picked])
+        write_up(rows[picked], not_researched_reason(summary.get("research"), running))
 
 
-def write_up(item: dict) -> None:
+WEB_SEARCH_WORDS = {
+    "searched": "web search ran",
+    "not set up": "no web search (no Firecrawl key)",
+    "skipped: credit cap reached": "web search skipped: this scan's credit cap was used up",
+    "off": "web search off (Firecrawl credits per scan is 0)",
+}
+
+
+def write_up(item: dict, missing_reason: str = "") -> None:
     """One mover's write-up: outcome, explanation, doubt about the link, and sources."""
     quote, analysis, evidence = item["quote"], item["analysis"], item["evidence"] or {}
     gap = shown(quote.get("gap_pct"), "{:+.1f}%")
     parts = [
         "<div class='ms-panel ms-writeup'>",
-        f"<h4><span class='ms-sym'>{html.escape(quote['symbol'])}</span> "
-        f"<span class='ms-num'>{gap}</span></h4>",
+        f"<h3><span class='ms-sym'>{html.escape(quote['symbol'])}</span> "
+        f"<span class='ms-num'>{gap}</span></h3>",
         f"<div class='ms-name'>{html.escape(quote['name'])} · "
         f"{shown(quote.get('premarket_price'), '{:.2f}')} at "
         f"{clock_et(quote.get('premarket_time'))} ET</div>",
     ]
     if analysis is None:
-        parts.append("<p class='ms-unc'>Not researched. Run a scan with write-ups on.</p>")
+        parts.append(f"<p class='ms-unc'>{html.escape(missing_reason)}</p>")
     else:
         outcome = analysis["outcome"]
         parts.append(
@@ -587,22 +734,38 @@ def write_up(item: dict) -> None:
             parts.append(f"<p class='ms-unc'>{html.escape(analysis['uncertainty'])}</p>")
         if analysis.get("problem"):
             parts.append(f"<p class='ms-unc'>{html.escape(analysis['problem'])}</p>")
+
+        def link(title: str, url: str) -> str:
+            if not url.startswith("https://"):
+                return html.escape(title)
+            return (
+                f"<a href='{html.escape(url, quote=True)}' target='_blank' "
+                f"rel='noopener noreferrer'>{html.escape(title)}</a>"
+            )
+
         citations = analysis.get("citations") or []
         if citations:
-            parts.append("<ol>")
+            parts.append("<div class='ms-sub'>Sources</div><ol>")
             for citation in citations:
-                url = citation["url"]
-                link = (
-                    f"<a href='{html.escape(url, quote=True)}' target='_blank' "
-                    f"rel='noopener noreferrer'>{html.escape(citation['title'])}</a>"
-                    if url.startswith("https://")
-                    else html.escape(citation["title"])
+                parts.append(
+                    f"<li><span>{html.escape(citation['id'])}</span>"
+                    f"{link(citation['title'], citation['url'])}</li>"
                 )
-                parts.append(f"<li><span>{html.escape(citation['id'])}</span>{link}</li>")
+            parts.append("</ol>")
+        cited = {citation["id"] for citation in citations}
+        others = [e for e in evidence.get("items") or [] if e.get("id") not in cited][:5]
+        if others:
+            parts.append("<div class='ms-sub'>Also looked at</div><ol>")
+            for other in others:
+                parts.append(
+                    f"<li><span>{html.escape(other.get('id', ''))}</span>"
+                    f"{link(other.get('title', ''), other.get('url', ''))}</li>"
+                )
             parts.append("</ol>")
         notes = [plural(len(evidence.get("items") or []), "news item")]
         if evidence.get("web_search"):
-            web = f"web search {evidence['web_search']}"
+            status = evidence["web_search"]
+            web = WEB_SEARCH_WORDS.get(status, f"web search {status}")
             if evidence.get("web_credits"):
                 web += f" ({plural(evidence['web_credits'], 'credit')})"
             notes.append(web)
@@ -618,9 +781,28 @@ def write_up(item: dict) -> None:
 
 
 def credential_input(account: str) -> None:
-    supplied = st.text_input(f"{account} key", type="password", key=f"key_{account}")
+    try:
+        stored = bool(saved_key(account))
+    except CredentialError:
+        stored = False
+    in_session = account in st.session_state.get("session_keys", {})
+    status = (
+        "A key is saved on this computer."
+        if stored
+        else "A key is set for this session only."
+        if in_session
+        else "No key yet."
+    )
+    st.caption(status)
+    supplied = st.text_input(
+        f"{account} key",
+        type="password",
+        key=f"key_{account}",
+        placeholder="Paste a new key to replace it" if stored or in_session else "Paste your key",
+    )
     remember = st.checkbox("Remember securely on this computer", key=f"remember_{account}")
-    if st.button("Save key", key=f"save_{account}"):
+    label = "Save on this computer" if remember else "Use for this session"
+    if st.button(label, key=f"save_{account}"):
         if not supplied.strip():
             st.error("Enter an API key first.")
             return
@@ -632,12 +814,7 @@ def credential_input(account: str) -> None:
                 st.warning("Secure storage is unavailable. The key is available for this session.")
                 return
         st.success("Key saved securely." if remember else "Key available for this session.")
-    try:
-        stored = bool(saved_key(account))
-    except CredentialError:
-        stored = False
     if stored:
-        st.caption("A saved key is available on this computer.")
         if st.button("Forget saved key", key=f"forget_{account}"):
             try:
                 forget_key(account)
@@ -671,7 +848,13 @@ def model_picker(provider: Provider, current: str, address: str, key: str | None
             "example `ollama pull qwen3.5:9b`, then refresh."
         )
     picker, refresh = st.columns([5, 1], vertical_alignment="bottom")
-    if refresh.button("Refresh", icon=":material/refresh:", key="refresh_models", width="stretch"):
+    if (provider == Provider.OLLAMA or key) and refresh.button(
+        "Refresh",
+        icon=":material/refresh:",
+        key="refresh_models",
+        width="stretch",
+        help="Reload the list of models",
+    ):
         cached_models.clear()
         st.rerun()
     if options:
@@ -695,8 +878,9 @@ def connections(settings: Settings) -> None:
     page_intro(
         "Connections",
         "Choose the model that writes up catalysts, and store API keys on this computer.",
-        "Write-ups run with Ollama only for now. Claude, OpenAI and Firecrawl keys can be "
-        "saved, but nothing uses them yet.",
+        "Write-ups run on Ollama, on this computer. Firecrawl searches the web when Yahoo "
+        "Finance has no news. Claude and OpenAI keys can be stored now for when they are "
+        "supported.",
     )
     st.subheader("AI model", anchor=False)
     provider = Provider(
@@ -704,6 +888,7 @@ def connections(settings: Settings) -> None:
             "AI provider",
             [item.value for item in Provider],
             index=list(Provider).index(settings.provider),
+            format_func=lambda name: name if name == Provider.OLLAMA else f"{name} (coming soon)",
         )
     )
     current = settings.model if provider == settings.provider else DEFAULT_MODELS[provider]
@@ -720,9 +905,16 @@ def connections(settings: Settings) -> None:
                 key = saved_key(provider.value)
             except CredentialError:
                 key = None
-    model = model_picker(provider, current, address, key)
     if provider != Provider.OLLAMA:
         st.caption("API usage is billed separately from ordinary Claude or ChatGPT subscriptions.")
+        st.info(
+            f"Write-ups can't use {provider.value} yet. You can store your key now; choosing "
+            "its models and saving it as the write-up model arrive with support.",
+            icon=":material/construction:",
+        )
+        news_search()
+        return
+    model = model_picker(provider, current, address, key)
     if st.button("Save connection", type="primary"):
         try:
             updated = Settings(
@@ -740,11 +932,21 @@ def connections(settings: Settings) -> None:
             st.error("Check the model name and local Ollama address.")
         except OSError:
             st.error("Settings could not be saved. Check permissions for your app data folder.")
+    news_search()
+
+
+def news_search() -> None:
     st.divider()
     st.subheader("News search", anchor=False)
+    cap = st.session_state.settings.web_search_max_credits
     st.caption(
-        "Firecrawl will search the web when Yahoo Finance has no news for a stock. "
-        "Use your own free Firecrawl account."
+        "Firecrawl searches the web when Yahoo Finance has no news for a mover. Use your "
+        "own free Firecrawl account. "
+        + (
+            f"Scans use up to {plural(cap, 'credit')} each (Scan settings)."
+            if cap
+            else "Web search is off: Firecrawl credits per scan is 0 in Scan settings."
+        )
     )
     credential_input("Firecrawl")
     st.caption("Saving a key makes no requests and does not check that the key works.")
@@ -787,7 +989,7 @@ def confirm_delete(kind: str, ids: list[int], counts: dict[str, int]) -> None:
 def history() -> None:
     page_intro(
         "History",
-        "Scans saved on this computer. Select rows to delete them; deleting is permanent.",
+        "Scans saved on this computer. Select one to open it, or select any to delete them.",
     )
     if message := st.session_state.pop("history_flash", None):
         st.success(message, icon=":material/check:")
@@ -801,25 +1003,52 @@ def history() -> None:
 
     st.subheader(f"Market scans ({len(scans)})", anchor=False)
     if scans:
-        event = st.dataframe(
+        table = pd.DataFrame(
             [
                 {
-                    "Started (ET)": eastern(scan["started_at"]),
-                    "Stocks scanned": shown(scan["universe_size"], "{:,}"),
-                    "Fresh prices": shown(scan["fresh"], "{:,}"),
-                    "Candidates": scan["candidates"],
-                    "Written up": scan["researched"],
+                    "Scanned (ET)": eastern(scan["started_at"]),
+                    "Stocks scanned": scan["universe_size"],
+                    "Fresh prices": scan["fresh"],
+                    "Movers": scan["candidates"],
+                    "Researched": (
+                        f"{scan['researched']} of {scan['candidates']}"
+                        if scan["candidates"]
+                        else "—"
+                    ),
                 }
                 for scan in scans
-            ],
+            ]
+        )
+        incomplete = [scan["researched"] < scan["candidates"] for scan in scans]
+        event = st.dataframe(
+            table.style.apply(
+                lambda column: [
+                    f"color: {AMBER}; font-weight: 600" if flag else "" for flag in incomplete
+                ],
+                subset=["Researched"],
+            ).hide(axis="index"),
             hide_index=True,
             width="stretch",
             on_select="rerun",
             selection_mode="multi-row",
             key=f"scan_table_{st.session_state.get('history_version', 0)}",
+            column_config={
+                "Stocks scanned": st.column_config.NumberColumn(format="localized"),
+                "Fresh prices": st.column_config.NumberColumn(format="localized"),
+            },
         )
         chosen = [scans[i]["id"] for i in event.selection.rows]
-        if st.button(
+        open_scan, delete, _ = st.columns([1, 1, 3])
+        if open_scan.button(
+            "Open on Scan page",
+            disabled=len(chosen) != 1,
+            icon=":material/open_in_new:",
+            key="open_scan",
+            help="Select one scan to open it.",
+        ):
+            st.session_state.current_scan_id = chosen[0]
+            st.switch_page("pages/scan.py")
+        if delete.button(
             f"Delete {len(chosen)} selected" if chosen else "Delete selected",
             disabled=not chosen,
             icon=":material/delete:",
@@ -830,38 +1059,38 @@ def history() -> None:
         st.caption("Scans from the Scan page or launch.py --scan appear here.")
 
     if checks:  # from the Data check page, which was removed; kept until deleted
-        st.subheader(f"Data checks ({len(checks)})", anchor=False)
-        st.caption(
-            "Saved by the former Data check page. Nothing adds to this list any more; "
-            "delete these when you no longer need them."
-        )
-        event = st.dataframe(
-            [
-                {
-                    "Checked (ET)": eastern(check.get("checked_at")),
-                    "Symbol": check.get("symbol"),
-                    "Status": check.get("status"),
-                    "Gap %": shown(check.get("gap_pct"), "{:+.2f}"),
-                    "Premarket price": shown(check.get("premarket_price"), "{:.2f}"),
-                    "Previous close": shown(check.get("previous_close"), "{:.2f}"),
-                    "Bar time (ET)": eastern(check.get("price_at")),
-                }
-                for check in checks
-            ],
-            hide_index=True,
-            width="stretch",
-            on_select="rerun",
-            selection_mode="multi-row",
-            key=f"check_table_{st.session_state.get('history_version', 0)}",
-        )
-        chosen = [checks[i]["id"] for i in event.selection.rows]
-        if st.button(
-            f"Delete {len(chosen)} selected" if chosen else "Delete selected",
-            disabled=not chosen,
-            icon=":material/delete:",
-            key="delete_checks",
-        ):
-            confirm_delete("checks", chosen, counts)
+        with st.expander(f"Older data checks ({len(checks)})", icon=":material/inventory_2:"):
+            st.caption(
+                "Saved by the former Data check page. Nothing adds to this list any more; "
+                "delete these when you no longer need them."
+            )
+            event = st.dataframe(
+                [
+                    {
+                        "Checked (ET)": eastern(check.get("checked_at")),
+                        "Symbol": check.get("symbol"),
+                        "Status": check.get("status"),
+                        "Gap %": shown(check.get("gap_pct"), "{:+.2f}"),
+                        "Premarket price": shown(check.get("premarket_price"), "{:.2f}"),
+                        "Previous close": shown(check.get("previous_close"), "{:.2f}"),
+                        "Bar time (ET)": eastern(check.get("price_at")),
+                    }
+                    for check in checks
+                ],
+                hide_index=True,
+                width="stretch",
+                on_select="rerun",
+                selection_mode="multi-row",
+                key=f"check_table_{st.session_state.get('history_version', 0)}",
+            )
+            chosen = [checks[i]["id"] for i in event.selection.rows]
+            if st.button(
+                f"Delete {len(chosen)} selected" if chosen else "Delete selected",
+                disabled=not chosen,
+                icon=":material/delete:",
+                key="delete_checks",
+            ):
+                confirm_delete("checks", chosen, counts)
 
     st.divider()
     st.subheader("Delete all history", anchor=False)
@@ -915,7 +1144,8 @@ def render() -> None:
     )
     current = st.session_state.settings
     with st.sidebar:
-        st.caption("Write-ups")
+        job_status(compact=True)
+        st.caption("Write-up model")
         st.html(
             f"<div class='ms-model'>{html.escape(current.provider.value)}"
             f"<code>{html.escape(current.model)}</code></div>"

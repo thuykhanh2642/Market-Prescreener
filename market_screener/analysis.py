@@ -198,6 +198,11 @@ def analyze(move: Move, evidence: EvidenceSet, provider: Provider) -> Analysis:
             return result(Outcome.NO_CATALYST, "No news on Yahoo Finance or web search")
         if search == SearchStatus.NOT_SET_UP:
             return result(Outcome.NO_CATALYST, "No Yahoo news; web search not set up")
+        if search == SearchStatus.OFF:
+            return result(
+                Outcome.NO_CATALYST,
+                "No Yahoo news; web search is off (Firecrawl credits per scan is 0)",
+            )
         return result(Outcome.NO_CATALYST, "No news in the lookback window")
 
     meta = {"provider": provider.name, "model": provider.model}

@@ -88,7 +88,8 @@ def test_history_page_lists_scans_and_checks(tmp_path, monkeypatch):
     app.switch_page("pages/history.py").run()
     assert not app.exception
     headings = [item.value for item in app.subheader]
-    assert "Market scans (2)" in headings and "Data checks (3)" in headings
+    assert "Market scans (2)" in headings
+    assert [item.label for item in app.expander] == ["Older data checks (3)"]
     buttons = {button.key: button for button in app.button}
     assert buttons["delete_scans"].disabled and buttons["delete_checks"].disabled
     assert not buttons["delete_all"].disabled
@@ -104,3 +105,31 @@ def test_history_page_empty(tmp_path, monkeypatch):
     assert "Market scans (0)" in headings
     assert not any(h.startswith("Data checks") for h in headings)  # shown only while some exist
     assert next(b for b in app.button if b.key == "delete_all").disabled
+
+
+def test_history_opens_a_selected_scan_and_flags_incomplete_ones(tmp_path, monkeypatch):
+    monkeypatch.setenv("MARKET_SCREENER_DATA_DIR", str(tmp_path))
+    seed(tmp_path)
+    script = Path(__file__).resolve().parent.parent / "market_screener" / "app.py"
+    app = AppTest.from_file(script).run()
+    app.switch_page("pages/history.py").run()
+    assert not app.exception
+    open_button = next(b for b in app.button if b.key == "open_scan")
+    assert open_button.disabled  # enabled once exactly one scan is selected
+    table = app.dataframe[0].value
+    assert list(table["Researched"]) == ["0 of 1", "0 of 2"]  # both seeded scans unresearched
+
+
+def test_incomplete_write_ups_do_not_count_as_researched(tmp_path):
+    from market_screener.analysis import Analysis, Outcome
+    from market_screener.evidence import EvidenceSet
+    from market_screener.storage import save_research
+
+    first, _ = seed(tmp_path)
+    evidence = EvidenceSet(symbol="AAA", retrieved_at=NOW, complete=False)
+    done = Analysis(symbol="AAA", outcome=Outcome.NO_CATALYST, analyzed_at=NOW)
+    failed = Analysis(symbol="BBB", outcome=Outcome.INCOMPLETE, analyzed_at=NOW)
+    save_research(first, evidence, done, tmp_path)
+    save_research(first, evidence.model_copy(update={"symbol": "BBB"}), failed, tmp_path)
+    scan = next(s for s in recent_scans(tmp_path) if s["id"] == first)
+    assert (scan["candidates"], scan["researched"]) == (2, 1)

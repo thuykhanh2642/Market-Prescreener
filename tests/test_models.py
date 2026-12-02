@@ -122,3 +122,12 @@ def test_connections_falls_back_to_typing_when_models_cannot_be_listed(tmp_path,
     assert not app.exception
     assert any("Could not reach Ollama" in item.value for item in app.info)
     assert [box.value for box in app.text_input if box.label == "Model name"] == ["qwen3.5:9b"]
+
+
+def test_connections_will_not_save_an_unsupported_provider(tmp_path, monkeypatch):
+    app = connections_app(tmp_path, monkeypatch, lambda provider, settings, key: [])
+    app.selectbox[0].set_value("Claude API").run()
+    assert not app.exception
+    assert not [b for b in app.button if b.label == "Save connection"]
+    assert any("can't use Claude API yet" in item.value for item in app.info)
+    assert any(field.label == "Claude API key" for field in app.text_input)  # key still storable
