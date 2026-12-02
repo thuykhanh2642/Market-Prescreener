@@ -70,10 +70,64 @@ def self_test() -> int:
     return 0 if checks["app_script"] and checks["streamlit_assets"] else 1
 
 
-def scan_command(batch_size: int, workers: int, output: Path | None) -> int:
-    """Run one universe scan, save the full result as JSON, and print a summary."""
+def research_command(result, scan_id: int, model: str | None) -> int:
+    """Fetch news and write up each candidate, printing results as they finish."""
+    from collections import Counter
+
+    from market_screener.diagnostics import local_models
+    from market_screener.pipeline import provider_for, research_candidates
+    from market_screener.settings import load_settings
+
+    settings = load_settings()
+    try:
+        provider = provider_for(settings, model)
+        installed = local_models(settings)
+    except ValueError as exc:
+        print(f"Write-ups skipped: {exc}")
+        return 1
+    except Exception:
+        print("Write-ups skipped: could not reach Ollama. Start Ollama and try again.")
+        return 1
+    if provider.model not in installed:
+        print(f"Write-ups skipped: model {provider.model!r} is not installed in Ollama.")
+        print(f"Installed: {', '.join(installed) or 'none'}. Use --model NAME.")
+        return 1
+
+    total = len(result.candidates)
+    print(f"\nResearching {total} candidates with {provider.model}")
+
+    def report(row, evidence, analysis) -> None:
+        index = [item.symbol for item in result.candidates].index(row.symbol) + 1
+        seconds = f"{analysis.seconds:.1f}s" if analysis.seconds is not None else "no model"
+        print(
+            f"\n[{index}/{total}] {row.symbol} {row.gap_pct:+.2f}%  {analysis.outcome.value}"
+            f" [{analysis.category}]  {len(evidence.items)} news, {seconds}"
+        )
+        if analysis.summary:
+            print(f"    {analysis.summary}")
+        if analysis.uncertainty:
+            print(f"    Uncertainty: {analysis.uncertainty}")
+        for citation in analysis.citations:
+            print(f"    {citation.id}: {citation.url}")
+        if analysis.problem:
+            print(f"    ({analysis.problem})")
+
+    analyses = research_candidates(scan_id, result, settings, provider, on_result=report)
+    print(f"\nWrite-ups: {dict(Counter(item.outcome.value for item in analyses))}")
+    return 0
+
+
+def scan_command(
+    batch_size: int,
+    workers: int,
+    output: Path | None,
+    research: bool = False,
+    model: str | None = None,
+) -> int:
+    """Run one universe scan, save it as JSON and to history, and print a summary."""
     from market_screener.scan import run_scan
     from market_screener.settings import load_settings
+    from market_screener.storage import save_scan
     from market_screener.universe import load_universe
 
     try:
@@ -118,8 +172,15 @@ def scan_command(batch_size: int, workers: int, output: Path | None) -> int:
             f"  {row.symbol:<7} {row.gap_pct:+7.2f}%  ${row.premarket_price:<9.2f} "
             f"{age:4.1f} min old  {row.name[:50]}"
         )
-    print(f"Saved: {path}")
-    return 0 if result.failed_batches < result.batches else 1
+    scan_id = save_scan(result)
+    print(f"Saved: {path} (history scan #{scan_id})")
+    if result.failed_batches == result.batches:
+        return 1
+    if research and result.candidates:
+        return research_command(result, scan_id, model)
+    if research:
+        print("No candidates to research.")
+    return 0
 
 
 def desktop() -> int:
@@ -235,13 +296,19 @@ def main() -> int:
     parser.add_argument("--batch-size", type=int, default=150, help="Symbols per quote request")
     parser.add_argument("--workers", type=int, default=4, help="Quote requests run at once")
     parser.add_argument("--output", type=Path, help="Where to save the scan JSON")
+    parser.add_argument(
+        "--analyze", action="store_true", help="With --scan: fetch news and write up candidates"
+    )
+    parser.add_argument("--model", help="With --analyze: Ollama model (default: from settings)")
     args = parser.parse_args()
     if args.self_test:
         return self_test()
     if args.scan:
         if not 1 <= args.batch_size <= 500 or not 1 <= args.workers <= 16:
             parser.error("Use a batch size of 1-500 and 1-16 workers")
-        return scan_command(args.batch_size, args.workers, args.output)
+        return scan_command(args.batch_size, args.workers, args.output, args.analyze, args.model)
+    if args.analyze or args.model:
+        parser.error("--analyze and --model need --scan")
     if not 1 <= args.port <= 65535:
         parser.error("Port must be between 1 and 65535")
     if args.headless or args.serve:

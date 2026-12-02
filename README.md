@@ -32,6 +32,12 @@ uv run --frozen python launch.py --scan
 
 Scans about 5,900 US-listed company shares using batched Yahoo Finance quotes, prints coverage, timing, the gap cross-check, and candidates, and saves the full result as JSON under `scans/` in the data folder. The stock list comes from Nasdaq Trader's symbol directory, downloaded once per day. Run it during premarket (04:00–09:30 New York) to get candidates; outside premarket every stock reports no premarket price. Yahoo's quote endpoint is unofficial and may change or rate-limit.
 
+Add `--analyze` to research each candidate: recent Yahoo news is fetched, then a local Ollama model writes up each stock in rank order. Results print as each stock finishes and are saved to `history.sqlite3` (every scan's summary and candidates are saved there too). Use `--model NAME` when the model in Settings is not the installed name:
+
+```sh
+uv run --frozen python launch.py --scan --analyze --model qwen3.5-9b-lms:latest
+```
+
 ### Model benchmark
 
 ```sh
