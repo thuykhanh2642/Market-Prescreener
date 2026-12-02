@@ -24,6 +24,14 @@ uv run --frozen pytest
 uv run --frozen ruff check .
 ```
 
+### Universe scan (feasibility tool)
+
+```sh
+uv run --frozen python launch.py --scan
+```
+
+Scans about 5,900 US-listed company shares using batched Yahoo Finance quotes, prints coverage, timing, the gap cross-check, and candidates, and saves the full result as JSON under `scans/` in the data folder. The stock list comes from Nasdaq Trader's symbol directory, downloaded once per day. Run it during premarket (04:00–09:30 New York) to get candidates; outside premarket every stock reports no premarket price. Yahoo's quote endpoint is unofficial and may change or rate-limit.
+
 ## Portable builds
 
 ```sh

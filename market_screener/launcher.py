@@ -70,6 +70,58 @@ def self_test() -> int:
     return 0 if checks["app_script"] and checks["streamlit_assets"] else 1
 
 
+def scan_command(batch_size: int, workers: int, output: Path | None) -> int:
+    """Run one universe scan, save the full result as JSON, and print a summary."""
+    from market_screener.scan import run_scan
+    from market_screener.settings import load_settings
+    from market_screener.universe import load_universe
+
+    try:
+        settings = load_settings()
+        listings = load_universe()
+    except Exception as exc:
+        print(f"Could not prepare the scan: {type(exc).__name__}", file=sys.stderr)
+        return 1
+
+    def progress(done: int, total: int) -> None:
+        print(f"\rFetched batch {done} of {total}", end="", file=sys.stderr, flush=True)
+
+    result = run_scan(
+        listings, settings, batch_size=batch_size, workers=workers, on_progress=progress
+    )
+    print(file=sys.stderr)
+    path = output or (data_directory() / "scans" / f"scan-{result.started_at:%Y%m%d-%H%M%S}.json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(result.model_dump_json(indent=2), "utf-8")
+
+    print(
+        f"Universe: {result.universe_size} stocks in {result.batches} batches "
+        f"of {result.batch_size}, {workers} at a time"
+    )
+    print(
+        f"Time: {result.seconds}s total, slowest batch {result.batch_seconds_max}s, "
+        f"{result.failed_batches} failed batches"
+    )
+    print(f"Market state: {result.market_states}")
+    print(f"Coverage: {result.status_counts}")
+    if result.filtered_out:
+        print(f"Filtered out: {result.filtered_out}")
+    # Feasibility check: our gap should match Yahoo's own premarket change percent.
+    compared = [r for r in result.rows if r.gap_pct is not None and r.yahoo_change_pct is not None]
+    if compared:
+        mismatched = sum(abs(r.gap_pct - r.yahoo_change_pct) > 0.1 for r in compared)
+        print(f"Gap cross-check: {mismatched} of {len(compared)} differ from Yahoo by over 0.1 pt")
+    print(f"Candidates: {len(result.candidates)}")
+    for row in result.candidates:
+        age = (result.finished_at - row.premarket_time).total_seconds() / 60
+        print(
+            f"  {row.symbol:<7} {row.gap_pct:+7.2f}%  ${row.premarket_price:<9.2f} "
+            f"{age:4.1f} min old  {row.name[:50]}"
+        )
+    print(f"Saved: {path}")
+    return 0 if result.failed_batches < result.batches else 1
+
+
 def desktop() -> int:
     import tkinter as tk
     from tkinter import messagebox, ttk
@@ -177,9 +229,19 @@ def main() -> int:
     )
     parser.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--port", type=int, default=8501)
+    parser.add_argument(
+        "--scan", action="store_true", help="Scan the whole universe once and save JSON"
+    )
+    parser.add_argument("--batch-size", type=int, default=150, help="Symbols per quote request")
+    parser.add_argument("--workers", type=int, default=4, help="Quote requests run at once")
+    parser.add_argument("--output", type=Path, help="Where to save the scan JSON")
     args = parser.parse_args()
     if args.self_test:
         return self_test()
+    if args.scan:
+        if not 1 <= args.batch_size <= 500 or not 1 <= args.workers <= 16:
+            parser.error("Use a batch size of 1-500 and 1-16 workers")
+        return scan_command(args.batch_size, args.workers, args.output)
     if not 1 <= args.port <= 65535:
         parser.error("Port must be between 1 and 65535")
     if args.headless or args.serve:
