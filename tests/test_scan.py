@@ -182,6 +182,7 @@ def test_run_scan_reports_failed_batches_and_missing_quotes():
         "S4": Status.NO_PREMARKET,
     }
     assert (result.batches, result.failed_batches) == (3, 1)
+    assert result.filters["minimum_gap"] == 5.0 and result.filters["maximum_candidates"] == 20
     assert progress[-1] == (3, 3)
     assert result.candidates == []
     assert "secret" not in result.model_dump_json()

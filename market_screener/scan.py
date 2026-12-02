@@ -63,6 +63,7 @@ class ScanResult(BaseModel):
     market_states: dict[str, int]
     status_counts: dict[str, int]
     filtered_out: dict[str, int]
+    filters: dict[str, float] = {}  # the screening settings this scan used
     candidates: list[QuoteRow]
     rows: list[QuoteRow]
 
@@ -217,6 +218,15 @@ def run_scan(
         market_states=dict(Counter(row.market_state or "Unknown" for row in rows)),
         status_counts=dict(Counter(row.status.value for row in rows)),
         filtered_out=filtered,
+        filters=settings.model_dump(
+            include={
+                "minimum_gap",
+                "maximum_candidates",
+                "minimum_price",
+                "minimum_average_volume",
+                "freshness_minutes",
+            }
+        ),
         candidates=candidates,
         rows=rows,
     )

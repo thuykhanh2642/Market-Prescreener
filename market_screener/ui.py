@@ -156,7 +156,10 @@ def scan_page(settings: Settings) -> None:
             key="run_scan",
             width="stretch",
         )
-        research = st.toggle("Write up movers", value=True, key="scan_research")
+        toggle, adjust = st.columns([3, 2], vertical_alignment="center")
+        research = toggle.toggle("Write up movers", value=True, key="scan_research")
+        with adjust.popover("Screening settings", icon=":material/tune:", width="stretch"):
+            screening_settings(settings)
     if run:
         run_scan_now(settings, research)
     if message := st.session_state.pop("scan_flash", None):
@@ -174,30 +177,125 @@ def scan_page(settings: Settings) -> None:
             "write-up of why each may be moving."
         )
         return
-    ids = [scan["id"] for scan in scans]
-    position = ids.index(chosen)
-    previous = scans[position + 1] if position + 1 < len(scans) else None
-    same_day = (
-        previous
-        and eastern(previous["started_at"])[:12] == eastern(scans[position]["started_at"])[:12]
-    )
-    show_scan(chosen, settings, previous["id"] if same_day else None)
+    show_scan(chosen, settings, previous_with_movers(scans, chosen))
 
 
-def coverage_verdict(fresh: int, total: int, started_at: str) -> str:
+SCREEN_FILTERS = (
+    "minimum_gap",
+    "maximum_candidates",
+    "minimum_price",
+    "minimum_average_volume",
+    "freshness_minutes",
+)
+
+
+def screening_settings(settings: Settings) -> None:
+    """Edit the scan filters; they apply to the next scan and are saved on this computer."""
+    with st.form("screening"):
+        values = {
+            "minimum_gap": st.number_input(
+                "Minimum gap, up or down (%)",
+                0.0,
+                1000.0,
+                float(settings.minimum_gap),
+                0.5,
+            ),
+            "maximum_candidates": st.number_input(
+                "Movers to keep (top by gap)", 1, 100, settings.maximum_candidates
+            ),
+            "minimum_price": st.number_input(
+                "Minimum premarket price (USD)",
+                0.0,
+                10000.0,
+                float(settings.minimum_price),
+                0.5,
+            ),
+            "minimum_average_volume": st.number_input(
+                "Minimum average daily volume (shares)",
+                0,
+                1_000_000_000,
+                settings.minimum_average_volume,
+                10_000,
+            ),
+            "freshness_minutes": st.number_input(
+                "Fresh means a price at most this old (minutes)",
+                1,
+                60,
+                settings.freshness_minutes,
+            ),
+            "news_lookback_hours": st.number_input(
+                "News lookback (hours)", 1, 168, settings.news_lookback_hours
+            ),
+            "web_search_max_credits": st.number_input(
+                "Firecrawl credits per scan, at most", 0, 1000, settings.web_search_max_credits
+            ),
+        }
+        st.caption("Changes apply to the next scan. Saved scans keep the filters they used.")
+        save, reset = st.columns(2)
+        saved = save.form_submit_button("Save", type="primary", width="stretch")
+        restored = reset.form_submit_button("Reset to defaults", width="stretch")
+    if not (saved or restored):
+        return
+    defaults = Settings().model_dump(include=set(values))
+    try:
+        updated = Settings(**{**settings.model_dump(), **(defaults if restored else values)})
+        save_settings(updated)
+    except (ValidationError, ValueError):
+        st.error("Check the values: each must be within the range shown.")
+        return
+    except OSError:
+        st.error("Settings could not be saved. Check permissions for your app data folder.")
+        return
+    st.session_state.settings = updated
+    st.session_state.scan_flash = (
+        "Screening settings reset to defaults." if restored else "Screening settings saved."
+    ) + " They apply to the next scan."
+    st.rerun()
+
+
+def previous_with_movers(scans: list[dict], scan_id: int) -> int | None:
+    """The latest earlier scan from the same New York day that found movers, if any.
+
+    Scans with no movers (for example overnight runs) would make every mover look new.
+    """
+    ids = [scan["id"] for scan in scans]  # newest first
+    day = eastern(scans[ids.index(scan_id)]["started_at"])[:12]
+    for scan in scans[ids.index(scan_id) + 1 :]:
+        if eastern(scan["started_at"])[:12] != day:
+            return None
+        if scan["candidates"]:
+            return scan["id"]
+    return None
+
+
+def coverage_verdict(fresh: int, stale: int, started_at: str) -> str:
     """One line on how far to trust this scan, judged at the time it ran.
 
-    The share thresholds are a first guess, to be tuned against live premarket scans.
+    Coverage is the share of stocks with a premarket price today whose price is fresh;
+    most listed stocks never trade before the open, so they do not count against it.
+    Thresholds: first live scan (05:23 ET, Dec 2 2026) was 17.5%. Retune with more scans.
     """
-    share = fresh / total if total else 0
-    figures = f"{fresh:,} fresh prices ({share:.1%} of {total:,})"
     if not premarket_open(datetime.fromisoformat(started_at)):
-        return f"Low coverage: scanned outside premarket hours, {figures}"
-    if share >= 0.2:
+        return f"Low coverage: scanned outside premarket hours, {fresh:,} fresh prices"
+    priced = fresh + stale
+    if not priced:
+        return "No coverage: no stock had a premarket price yet"
+    share = fresh / priced
+    figures = f"{fresh:,} of {priced:,} premarket prices are fresh ({share:.0%})"
+    if share >= 0.4:
         return f"Good coverage: {figures}"
-    if share >= 0.05:
+    if share >= 0.15:
         return f"Partial coverage: {figures}"
     return f"Low coverage: {figures}"
+
+
+def filters_line(filters: dict) -> str:
+    return (
+        f"Filters: gap at least {filters['minimum_gap']:g}% · top "
+        f"{filters['maximum_candidates']:g} · price at least ${filters['minimum_price']:g} · "
+        f"average volume at least {filters['minimum_average_volume']:,.0f} · fresh means at "
+        f"most {filters['freshness_minutes']:g} minutes old"
+    )
 
 
 def conditions(summary: dict | None, settings: Settings) -> None:
@@ -208,12 +306,11 @@ def conditions(summary: dict | None, settings: Settings) -> None:
         else "<span class='ms-warn'>Premarket is closed now (opens 04:00 ET weekdays): "
         "a new scan finds no fresh prices</span>"
     )
-    filters = (
-        f"Filters: gap at least {settings.minimum_gap:g}% · top {settings.maximum_candidates} "
-        f"· price at least ${settings.minimum_price:g} · average volume at least "
-        f"{settings.minimum_average_volume:,} · fresh means at most "
-        f"{settings.freshness_minutes} minutes old"
+    filters = filters_line(
+        (summary or {}).get("filters") or settings.model_dump(include=set(SCREEN_FILTERS))
     )
+    if summary is not None and not summary.get("filters"):
+        filters += " (current settings; this scan did not record its own)"
     if summary is None:
         st.html(
             f"<div class='ms-panel'><div class='ms-head'><strong>Conditions</strong>"
@@ -233,7 +330,7 @@ def conditions(summary: dict | None, settings: Settings) -> None:
             return ""
         return f"<span class='{css}' style='width:{100 * count / total:.3f}%'></span>"
 
-    verdict = coverage_verdict(fresh, total, summary["started_at"])
+    verdict = coverage_verdict(fresh, stale, summary["started_at"])
     low = verdict.startswith("Low")
 
     failed = summary.get("failed_batches") or 0
@@ -622,19 +719,9 @@ def workbench(settings: Settings) -> None:
     page_intro(
         "Market data check",
         "Check timestamped premarket prices for up to 10 tickers, using one-minute bars. "
+        f"A bar counts as fresh when it is at most {settings.freshness_minutes} minutes old. "
         "To scan the whole market, use the Scan page.",
     )
-    with st.expander("Screening defaults"):
-        st.write(
-            f"Minimum gap: {settings.minimum_gap:g}% · "
-            f"Maximum candidates: {settings.maximum_candidates} · "
-            f"Minimum price: ${settings.minimum_price:g} · "
-            f"Minimum average volume: {settings.minimum_average_volume:,} shares"
-        )
-        st.write(
-            f"Price freshness: {settings.freshness_minutes} minutes · "
-            f"News lookback: {settings.news_lookback_hours} hours"
-        )
     symbols = st.text_input("Symbols to check", value="AAPL, MSFT, NVDA")
     st.caption(
         "Up to 10 symbols for this diagnostic. Coverage applies only to the symbols entered."

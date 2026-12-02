@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 from pathlib import Path
 
@@ -7,7 +8,14 @@ from streamlit.testing.v1 import AppTest
 from market_screener import pipeline
 from market_screener.diagnostics import NEW_YORK
 from market_screener.storage import save_scan
-from market_screener.ui import coverage_verdict, md, premarket_open, rank_changes
+from market_screener.ui import (
+    SCREEN_FILTERS,
+    coverage_verdict,
+    md,
+    premarket_open,
+    previous_with_movers,
+    rank_changes,
+)
 from tests.test_analysis import FakeProvider, answer
 from tests.test_pipeline import news, row, scan_result
 
@@ -18,7 +26,9 @@ def fake_scan(folder):
     def scan_and_save(settings, batch_size=150, workers=4, on_progress=None, output=None):
         if on_progress:
             on_progress(1, 1)
-        result = scan_result(row("BIG", -20.0), row("NONEWS", 12.0))
+        result = scan_result(row("BIG", -20.0), row("NONEWS", 12.0)).model_copy(
+            update={"filters": settings.model_dump(include=set(SCREEN_FILTERS))}
+        )
         return result, save_scan(result, folder), folder / "scan.json"
 
     return scan_and_save
@@ -102,12 +112,46 @@ def test_rank_changes_against_previous_scan():
     assert rank_changes(now, None) == ["", "", "", ""]
 
 
-def test_coverage_verdict_uses_the_scan_time():
-    premarket = datetime(2026, 12, 2, 8, 0, tzinfo=NEW_YORK).isoformat()
+def test_coverage_verdict_counts_only_stocks_with_premarket_prices():
+    premarket = datetime(2026, 12, 2, 5, 23, tzinfo=NEW_YORK).isoformat()
     overnight = datetime(2026, 12, 2, 2, 17, tzinfo=NEW_YORK).isoformat()
-    assert coverage_verdict(1500, 5944, premarket).startswith("Good coverage: 1,500")
-    assert coverage_verdict(400, 5944, premarket).startswith("Partial coverage")
-    assert coverage_verdict(40, 5944, premarket).startswith("Low coverage: 40")
-    assert coverage_verdict(8, 5944, overnight) == (
-        "Low coverage: scanned outside premarket hours, 8 fresh prices (0.1% of 5,944)"
+    # The first live scan: 266 fresh and 1,257 stale among 5,944 stocks.
+    assert coverage_verdict(266, 1257, premarket) == (
+        "Partial coverage: 266 of 1,523 premarket prices are fresh (17%)"
     )
+    assert coverage_verdict(700, 800, premarket).startswith("Good coverage")
+    assert coverage_verdict(50, 900, premarket).startswith("Low coverage")
+    assert coverage_verdict(0, 0, premarket) == "No coverage: no stock had a premarket price yet"
+    assert coverage_verdict(8, 0, overnight) == (
+        "Low coverage: scanned outside premarket hours, 8 fresh prices"
+    )
+
+
+def test_change_compares_with_the_latest_same_day_scan_that_had_movers():
+    def scan(scan_id, day, hour, candidates):
+        when = datetime(2026, 12, day, hour, 0, tzinfo=NEW_YORK).isoformat()
+        return {"id": scan_id, "started_at": when, "candidates": candidates}
+
+    scans = [  # newest first, as recent_scans returns them
+        scan(5, 2, 8, 20),
+        scan(4, 2, 7, 0),  # a scan with no movers is skipped
+        scan(3, 2, 6, 18),
+        scan(2, 2, 2, 0),
+        scan(1, 1, 8, 20),  # yesterday never counts
+    ]
+    assert previous_with_movers(scans, 5) == 3
+    assert previous_with_movers(scans, 3) is None
+    assert previous_with_movers(scans, 1) is None
+
+
+def test_screening_settings_save_and_apply_to_next_scan(app, tmp_path):
+    app.run()
+    gap = next(n for n in app.number_input if n.label.startswith("Minimum gap"))
+    gap.set_value(7.5)
+    app.button(key="FormSubmitter:screening-Save").click().run()
+    assert not app.exception
+    assert any("Screening settings saved" in item.value for item in app.info)
+    saved = json.loads((tmp_path / "settings.json").read_text())
+    assert saved["minimum_gap"] == 7.5
+    app.button(key="run_scan").click().run()
+    assert "gap at least 7.5%" in html_text(app)  # the scan records the filters it used
