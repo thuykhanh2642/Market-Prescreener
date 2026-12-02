@@ -516,9 +516,13 @@ def show_scan(scan_id: int, settings: Settings, previous_id: int | None = None) 
         return
 
     key = f"movers_{scan_id}"
+    # Clicking any cell picks its row. Clicking the same cell again clears Streamlit's
+    # selection, so the last picked row is remembered rather than jumping back to #1.
     state = st.session_state.get(key)
-    selected = state.selection.rows if state is not None else []
-    picked = selected[0] if selected and selected[0] < len(rows) else 0
+    cells = state.selection.cells if state is not None else []
+    if cells and cells[0][0] < len(rows):
+        st.session_state[f"picked_{scan_id}"] = cells[0][0]
+    picked = st.session_state.get(f"picked_{scan_id}", 0)
     previous = scan_candidates(previous_id) if previous_id else None
 
     table, detail = st.columns([5, 3], gap="large")
@@ -538,7 +542,7 @@ def show_scan(scan_id: int, settings: Settings, previous_id: int | None = None) 
             hide_index=True,
             width="stretch",
             on_select="rerun",
-            selection_mode="single-row",
+            selection_mode="single-cell",
             key=key,
             column_config={
                 "#": st.column_config.NumberColumn(width=36),
@@ -550,7 +554,7 @@ def show_scan(scan_id: int, settings: Settings, previous_id: int | None = None) 
                 "Research": st.column_config.TextColumn(width="large"),
             },
         )
-        st.caption(f"Showing {rows[picked]['quote']['symbol']}. Select another row to switch.")
+        st.caption(f"Showing {rows[picked]['quote']['symbol']}. Click any row to switch.")
     with detail:
         write_up(rows[picked])
 
