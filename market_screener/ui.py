@@ -499,7 +499,7 @@ def research_label(analysis: dict | None) -> str:
 
 
 def rank_changes(rows: list[dict], previous: list[dict] | None) -> list[str]:
-    """How each mover's rank moved since the previous scan that day, in words."""
+    """How each mover's rank moved since the previous scan that day."""
     if previous is None:
         return [""] * len(rows)
     before = {item["quote"]["symbol"]: item["rank"] for item in previous}
@@ -509,9 +509,9 @@ def rank_changes(rows: list[dict], previous: list[dict] | None) -> list[str]:
         if old is None:
             changes.append("New")
         elif old > item["rank"]:
-            changes.append(f"Up {old - item['rank']}")
+            changes.append(f"▲ {old - item['rank']}")
         elif old < item["rank"]:
-            changes.append(f"Down {item['rank'] - old}")
+            changes.append(f"▼ {item['rank'] - old}")
         else:
             changes.append("")
     return changes
@@ -673,7 +673,11 @@ def show_scan(scan_id: int, settings: Settings, previous_id: int | None = None) 
                 "#": st.column_config.NumberColumn(width=36, help="Rank by size of gap"),
                 "Symbol": st.column_config.TextColumn(width=64),
                 "Change": st.column_config.TextColumn(
-                    width=66, help="Rank change since this morning's previous scan with movers"
+                    width=66,
+                    help=(
+                        "Rank change since this morning's previous scan with movers: "
+                        "▲ moved up, ▼ moved down, New wasn't listed"
+                    ),
                 ),
                 "Gap": st.column_config.Column(width=76),
                 "Price": st.column_config.Column(width=60),
