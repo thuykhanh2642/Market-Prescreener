@@ -891,6 +891,19 @@ def history() -> None:
         confirm_delete("all", [], counts)
 
 
+def settings() -> Settings:
+    """The settings loaded for this browser session by render()."""
+    return st.session_state.settings
+
+
+PAGES = (
+    ("pages/scan.py", "Scan", ":material/radar:"),
+    ("pages/data_check.py", "Data check", ":material/fact_check:"),
+    ("pages/connections.py", "Connections", ":material/key:"),
+    ("pages/history.py", "History", ":material/history:"),
+)
+
+
 def render() -> None:
     st.set_page_config(page_title="Market Screener", page_icon=":material/finance:", layout="wide")
     if "settings" not in st.session_state:
@@ -902,27 +915,24 @@ def render() -> None:
                 "Repair settings.json in your app data folder and restart."
             )
             st.stop()
-    settings = st.session_state.settings
     st.html(CSS)
+    # Streamlit's own page menu: each page gets an icon, a highlighted current item and
+    # its own address. The section label doubles as the app name above the menu.
+    navigation = st.navigation(
+        {
+            "Market Screener": [
+                st.Page(path, title=title, icon=icon, default=index == 0)
+                for index, (path, title, icon) in enumerate(PAGES)
+            ]
+        },
+        position="sidebar",
+    )
+    current = st.session_state.settings
     with st.sidebar:
-        st.subheader("Market Screener", anchor=False)
-        page = st.radio(
-            "Workspace",
-            ["Scan", "Data check", "Connections", "History"],
-            label_visibility="collapsed",
-        )
-        st.divider()
         st.caption("Write-ups")
         st.html(
-            f"<div class='ms-model'>{html.escape(settings.provider.value)}"
-            f"<code>{html.escape(settings.model)}</code></div>"
+            f"<div class='ms-model'>{html.escape(current.provider.value)}"
+            f"<code>{html.escape(current.model)}</code></div>"
         )
         st.caption("Runs on this computer. Use the launcher window to quit the app.")
-    if page == "Connections":
-        connections(settings)
-    elif page == "History":
-        history()
-    elif page == "Data check":
-        workbench(settings)
-    else:
-        scan_page(settings)
+    navigation.run()

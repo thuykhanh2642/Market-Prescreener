@@ -85,7 +85,7 @@ def test_history_page_lists_scans_and_checks(tmp_path, monkeypatch):
     seed(tmp_path)
     script = Path(__file__).resolve().parent.parent / "market_screener" / "app.py"
     app = AppTest.from_file(script).run()
-    app.radio[0].set_value("History").run()
+    app.switch_page("pages/history.py").run()
     assert not app.exception
     headings = [item.value for item in app.subheader]
     assert "Market scans (2)" in headings and "Data checks (3)" in headings
@@ -98,7 +98,7 @@ def test_history_page_empty(tmp_path, monkeypatch):
     monkeypatch.setenv("MARKET_SCREENER_DATA_DIR", str(tmp_path))
     script = Path(__file__).resolve().parent.parent / "market_screener" / "app.py"
     app = AppTest.from_file(script).run()
-    app.radio[0].set_value("History").run()
+    app.switch_page("pages/history.py").run()
     assert not app.exception
     assert {"Market scans (0)", "Data checks (0)"} <= {item.value for item in app.subheader}
     assert next(b for b in app.button if b.key == "delete_all").disabled

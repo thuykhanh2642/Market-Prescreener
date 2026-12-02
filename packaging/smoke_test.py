@@ -57,13 +57,12 @@ def main() -> None:
                 )
                 assert ground == "rgb(20, 23, 28)", f"Theme not applied: {ground}"
                 page.screenshot(path=str(folder / "scan.png"), full_page=True)
-                # Streamlit hides the native radio input; click its visible label instead.
                 sidebar = page.get_by_test_id("stSidebar")
-                sidebar.get_by_text("Data check", exact=True).click()
+                sidebar.get_by_role("link", name="Data check").click()
                 page.get_by_role("heading", name="Market data check", exact=True).wait_for()
                 page.get_by_text("No data checks yet", exact=True).wait_for()
                 page.screenshot(path=str(folder / "data-check.png"), full_page=True)
-                sidebar.get_by_text("Connections", exact=True).click()
+                sidebar.get_by_role("link", name="Connections").click()
                 page.get_by_role("heading", name="Connections", exact=True).wait_for()
                 page.get_by_role("combobox", name="AI provider").click()
                 page.get_by_role("option", name="Claude API", exact=True).click()
