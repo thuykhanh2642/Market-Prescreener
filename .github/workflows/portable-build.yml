@@ -1,0 +1,53 @@
+name: Verify and package portable app
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "market_screener/**"
+      - "packaging/**"
+      - "tests/**"
+      - "launch.py"
+      - "pyproject.toml"
+      - "uv.lock"
+      - ".github/workflows/portable-build.yml"
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  bundle:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-14]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.9.24"
+          python-version: "3.12"
+      - run: uv sync --locked --no-build
+      - run: uv run --frozen ruff check .
+      - run: uv run --frozen pytest
+      - run: uv run --frozen python packaging/build.py
+      - name: Check Windows bundle
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bundleExe = Get-ChildItem -Path dist -Recurse -Filter MarketScreener.exe | Select-Object -First 1
+          $bundleCheck = Start-Process -FilePath $bundleExe.FullName -ArgumentList '--self-test' -PassThru -Wait -WindowStyle Hidden
+          if ($bundleCheck.ExitCode -ne 0) { throw 'Bundle self-test failed' }
+      - name: Check macOS bundle
+        if: runner.os == 'macOS'
+        run: |
+          bundle_exe="$(find dist -path '*/MarketScreener.app/Contents/MacOS/MarketScreener' -type f | head -n 1)"
+          if [ -z "$bundle_exe" ]; then echo 'macOS bundle not found' >&2; exit 1; fi
+          "$bundle_exe" --self-test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MarketScreener-${{ runner.os }}-${{ runner.arch }}-development
+          path: dist/
+          if-no-files-found: error

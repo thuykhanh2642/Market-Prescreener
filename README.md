@@ -1,0 +1,52 @@
+# Market Screener
+
+A local premarket research workspace with a portable Streamlit dashboard.
+
+**Current milestone: desktop packaging proof.** It includes AI-provider settings, optional native credential storage, Ollama model discovery, real yfinance premarket-data checks, JSON export, and SQLite diagnostic history. Broad-universe screening, Firecrawl retrieval, catalyst generation, and scheduling are not implemented yet. No simulated prices are displayed.
+
+## Development
+
+Use Python 3.11–3.14 and [uv](https://docs.astral.sh/uv/):
+
+```sh
+uv sync --locked --no-build
+uv run --frozen python launch.py
+```
+
+The launcher opens a browser dashboard, bound to `127.0.0.1`, plus a small control window. Close that window or choose **Quit app** to stop the service. Closing a browser tab alone leaves the service running.
+
+For automated checks without a desktop window:
+
+```sh
+uv run --frozen python launch.py --headless --port 8501
+uv run --frozen python launch.py --self-test
+uv run --frozen pytest
+uv run --frozen ruff check .
+```
+
+## Portable builds
+
+```sh
+uv run --frozen python packaging/build.py
+```
+
+Builds go into a new timestamped directory under `dist/`. Build on Windows for Windows and on macOS for macOS; PyInstaller does not cross-compile. The Windows folder contains `MarketScreener.exe` and its `_internal` runtime folder: distribute the **whole folder**, not just the EXE. macOS builds include `MarketScreener.app`. The release workflow creates ZIP artifacts without publishing a release.
+
+Recipients extract the ZIP and double-click the app. Python is included. An internet connection is required for market data and cloud APIs. Ollama and models are separate, optional installations. A public macOS release still needs target-platform testing and signing/notarization; an unsigned build is a development artifact.
+
+## Data and credentials
+
+No installer is required. Settings and history are stored per user, outside the app bundle, so replacing a bundle preserves them:
+
+- Windows: `%LOCALAPPDATA%\MarketScreener`
+- macOS: `~/Library/Application Support/MarketScreener`
+
+For isolated testing, set `MARKET_SCREENER_DATA_DIR` to a dedicated directory. API keys are session-only by default. **Remember securely** uses Windows Credential Locker or macOS Keychain; keys never enter settings JSON or diagnostic history. No plaintext-storage fallback is used. Saving keys does not send requests or validate paid-provider access.
+
+## Market-data diagnostic limitations
+
+The check retrieves one-minute extended-hours bars and previous regular-session daily closes. It selects only today's 04:00–09:30 America/New_York premarket bars and labels freshness from the bar timestamp. This is a bar-data feasibility diagnostic, not a guaranteed real-time trade feed. Outside premarket, results are normally stale or unavailable. Missing premarket data never falls back to regular-session prices. Only entered symbols count toward diagnostic coverage.
+
+The full MVP's acceptance gates remain in `.agent/CONTINUITY.md`, including 30 manually reviewed cases and a measured live premarket session. This packaging proof does not satisfy those gates.
+
+API and packaging documentation were checked on 2026-12-01. Dependencies are pinned by `uv.lock`.
