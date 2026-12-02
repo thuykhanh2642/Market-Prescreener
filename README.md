@@ -2,7 +2,7 @@
 
 A local premarket research workspace with a portable Streamlit dashboard.
 
-**Current milestone: desktop packaging proof.** It includes AI-provider settings, optional native credential storage, Ollama model discovery, real yfinance premarket-data checks, JSON export, and SQLite diagnostic history. Broad-universe screening, Firecrawl retrieval, catalyst generation, and scheduling are not implemented yet. No simulated prices are displayed.
+It scans about 5,900 US-listed stocks for premarket movers, then has a local Ollama model write up why each top mover may be moving, citing Yahoo Finance news or, when there is none, Firecrawl web search. Scans and write-ups are saved locally. Screening criteria are adjustable on the Scan page. Scheduling and Claude/OpenAI write-ups are not implemented yet. No simulated prices are displayed.
 
 ## Development
 
@@ -23,6 +23,31 @@ uv run --frozen python launch.py --self-test
 uv run --frozen pytest
 uv run --frozen ruff check .
 ```
+
+### Universe scan (feasibility tool)
+
+```sh
+uv run --frozen python launch.py --scan
+```
+
+Scans about 5,900 US-listed company shares using batched Yahoo Finance quotes, prints coverage, timing, the gap cross-check, and candidates, and saves the full result as JSON under `scans/` in the data folder. The stock list comes from Nasdaq Trader's symbol directory, downloaded once per day. Run it during premarket (04:00–09:30 New York) to get candidates; outside premarket every stock reports no premarket price. Yahoo's quote endpoint is unofficial and may change or rate-limit.
+
+Add `--analyze` to research each candidate: recent Yahoo news is fetched, then a local Ollama model writes up each stock in rank order. Results print as each stock finishes and are saved to `history.sqlite3` (every scan's summary and candidates are saved there too). Use `--model NAME` when the model in Settings is not the installed name:
+
+```sh
+uv run --frozen python launch.py --scan --analyze --model qwen3.5-9b-lms:latest
+```
+
+When a candidate has no Yahoo news, the research step searches recent news with Firecrawl if a Firecrawl key is saved in Connections (**Remember securely**). Each user needs their own free Firecrawl account. Searches cost about 2 credits each, are cached for 30 minutes, and stop at `web_search_max_credits` per scan (default 20). Without a key, such stocks are labelled "web search not set up"; a failed, capped or out-of-credits search is labelled research incomplete, never "no news".
+
+### Model benchmark
+
+```sh
+uv run --frozen python -m market_screener.benchmark collect
+uv run --frozen python -m market_screener.benchmark run --model qwen3.5-9b-lms:latest
+```
+
+`collect` saves real cases (the last session's biggest liquid movers plus calm controls, with their Yahoo news) under `benchmark/` in the data folder. `run` sends each case to a local Ollama model and prints the outcome, category, explanation, citations and time per stock. Code checks every answer: invalid output, citations of evidence that was not supplied, and uncited events become "Research incomplete". Correctness still needs a human review of the saved results.
 
 ## Portable builds
 

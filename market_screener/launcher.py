@@ -12,6 +12,7 @@ from urllib.error import URLError
 from urllib.request import ProxyHandler, build_opener
 
 from market_screener.settings import data_directory
+from market_screener.theme import theme_flags
 
 
 def available_port() -> int:
@@ -43,6 +44,7 @@ def serve(port: int) -> None:
         "--client.showErrorDetails=none",
         # Hide developer options such as "Deploy", which do not apply to a local app.
         "--client.toolbarMode=minimal",
+        *theme_flags(),
     ]
     cli.main()
 
@@ -68,6 +70,120 @@ def self_test() -> int:
     }
     print(json.dumps(checks))
     return 0 if checks["app_script"] and checks["streamlit_assets"] else 1
+
+
+def research_command(result, scan_id: int, model: str | None) -> int:
+    """Fetch news and write up each candidate, printing results as they finish."""
+    from collections import Counter
+
+    from market_screener.pipeline import check_model, research_candidates, web_searcher
+    from market_screener.settings import load_settings
+
+    settings = load_settings()
+    provider, problem = check_model(settings, model)
+    if provider is None:
+        print(f"Write-ups skipped: {problem}")
+        if "not installed" in problem:
+            print("Use --model NAME, or set the model in Connections.")
+        return 1
+
+    search = web_searcher(settings)
+    total = len(result.candidates)
+    print(f"\nResearching {total} candidates with {provider.model}")
+    if search:
+        print(
+            f"Web search: Firecrawl, for stocks without Yahoo news "
+            f"(up to {settings.web_search_max_credits} credits per scan)"
+        )
+    else:
+        print("Web search: not set up (save a Firecrawl key in Connections)")
+
+    def report(row, evidence, analysis) -> None:
+        index = [item.symbol for item in result.candidates].index(row.symbol) + 1
+        seconds = f"{analysis.seconds:.1f}s" if analysis.seconds is not None else "no model"
+        web = ""
+        if evidence.web_search:
+            web = f", web search {evidence.web_search}"
+            if evidence.web_credits:
+                web += f" ({evidence.web_credits} credits)"
+        print(
+            f"\n[{index}/{total}] {row.symbol} {row.gap_pct:+.2f}%  {analysis.outcome.value}"
+            f" [{analysis.category}]  {len(evidence.items)} news{web}, {seconds}"
+        )
+        if analysis.summary:
+            print(f"    {analysis.summary}")
+        if analysis.uncertainty:
+            print(f"    Uncertainty: {analysis.uncertainty}")
+        for citation in analysis.citations:
+            print(f"    {citation.id}: {citation.url}")
+        if analysis.problem:
+            print(f"    ({analysis.problem})")
+
+    analyses = research_candidates(
+        scan_id, result, settings, provider, on_result=report, search=search
+    )
+    print(f"\nWrite-ups: {dict(Counter(item.outcome.value for item in analyses))}")
+    if search:
+        remaining = search.remaining_credits()
+        left = f", {remaining} left this billing period" if remaining is not None else ""
+        print(f"Firecrawl credits used: {search.credits_used}{left}")
+    return 0
+
+
+def scan_command(
+    batch_size: int,
+    workers: int,
+    output: Path | None,
+    research: bool = False,
+    model: str | None = None,
+) -> int:
+    """Run one universe scan, save it as JSON and to history, and print a summary."""
+    from market_screener.pipeline import scan_and_save
+    from market_screener.settings import load_settings
+
+    def progress(done: int, total: int) -> None:
+        print(f"\rFetched batch {done} of {total}", end="", file=sys.stderr, flush=True)
+
+    try:
+        settings = load_settings()
+        result, scan_id, path = scan_and_save(settings, batch_size, workers, progress, output)
+    except Exception as exc:
+        print(f"Could not run the scan: {type(exc).__name__}", file=sys.stderr)
+        return 1
+    print(file=sys.stderr)
+
+    print(
+        f"Universe: {result.universe_size} stocks in {result.batches} batches "
+        f"of {result.batch_size}, {workers} at a time"
+    )
+    print(
+        f"Time: {result.seconds}s total, slowest batch {result.batch_seconds_max}s, "
+        f"{result.failed_batches} failed batches"
+    )
+    print(f"Market state: {result.market_states}")
+    print(f"Coverage: {result.status_counts}")
+    if result.filtered_out:
+        print(f"Filtered out: {result.filtered_out}")
+    # Feasibility check: our gap should match Yahoo's own premarket change percent.
+    compared = [r for r in result.rows if r.gap_pct is not None and r.yahoo_change_pct is not None]
+    if compared:
+        mismatched = sum(abs(r.gap_pct - r.yahoo_change_pct) > 0.1 for r in compared)
+        print(f"Gap cross-check: {mismatched} of {len(compared)} differ from Yahoo by over 0.1 pt")
+    print(f"Candidates: {len(result.candidates)}")
+    for row in result.candidates:
+        age = (result.finished_at - row.premarket_time).total_seconds() / 60
+        print(
+            f"  {row.symbol:<7} {row.gap_pct:+7.2f}%  ${row.premarket_price:<9.2f} "
+            f"{age:4.1f} min old  {row.name[:50]}"
+        )
+    print(f"Saved: {path} (history scan #{scan_id})")
+    if result.failed_batches == result.batches:
+        return 1
+    if research and result.candidates:
+        return research_command(result, scan_id, model)
+    if research:
+        print("No candidates to research.")
+    return 0
 
 
 def desktop() -> int:
@@ -177,9 +293,25 @@ def main() -> int:
     )
     parser.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--port", type=int, default=8501)
+    parser.add_argument(
+        "--scan", action="store_true", help="Scan the whole universe once and save JSON"
+    )
+    parser.add_argument("--batch-size", type=int, default=150, help="Symbols per quote request")
+    parser.add_argument("--workers", type=int, default=4, help="Quote requests run at once")
+    parser.add_argument("--output", type=Path, help="Where to save the scan JSON")
+    parser.add_argument(
+        "--analyze", action="store_true", help="With --scan: fetch news and write up candidates"
+    )
+    parser.add_argument("--model", help="With --analyze: Ollama model (default: from settings)")
     args = parser.parse_args()
     if args.self_test:
         return self_test()
+    if args.scan:
+        if not 1 <= args.batch_size <= 500 or not 1 <= args.workers <= 16:
+            parser.error("Use a batch size of 1-500 and 1-16 workers")
+        return scan_command(args.batch_size, args.workers, args.output, args.analyze, args.model)
+    if args.analyze or args.model:
+        parser.error("--analyze and --model need --scan")
     if not 1 <= args.port <= 65535:
         parser.error("Port must be between 1 and 65535")
     if args.headless or args.serve:

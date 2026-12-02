@@ -18,7 +18,7 @@ class Provider(StrEnum):
 
 DEFAULT_MODELS = {
     Provider.OLLAMA: "qwen3.5:9b",
-    Provider.ANTHROPIC: "claude-sonnet-5-5",
+    Provider.ANTHROPIC: "claude-opus-5-5",
     Provider.OPENAI: "gpt-6.2-sol",
 }
 
@@ -31,6 +31,10 @@ class Settings(BaseModel):
     ollama_url: str = "http://127.0.0.1:11434"
     minimum_gap: float = Field(default=5.0, ge=0, le=1000, allow_inf_nan=False)
     maximum_candidates: int = Field(default=20, ge=1, le=100)
+    minimum_price: float = Field(default=1.0, ge=0, le=10_000, allow_inf_nan=False)
+    minimum_average_volume: int = Field(default=100_000, ge=0, le=1_000_000_000)
+    web_search_max_credits: int = Field(default=20, ge=0, le=1_000)  # per scan
+    write_ups: bool = True  # research the movers after each scan
     freshness_minutes: int = Field(default=5, ge=1, le=60)
     news_lookback_hours: int = Field(default=24, ge=1, le=168)
 
