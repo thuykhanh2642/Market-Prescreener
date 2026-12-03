@@ -5,6 +5,7 @@ import html
 import sqlite3
 from datetime import datetime
 from datetime import time as clock
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pandas as pd
@@ -30,6 +31,7 @@ from market_screener.settings import (
     WATCHLIST_LIMIT,
     Provider,
     Settings,
+    data_directory,
     hosted,
     load_settings,
     save_settings,
@@ -55,6 +57,7 @@ from market_screener.theme import (
     TEXT,
     gap_fill,
 )
+from market_screener.universe import cached_listings, load_funds
 from market_screener.websearch import company_name
 
 
@@ -151,8 +154,16 @@ def scan_page(settings: Settings) -> None:
             disabled=running,
         )
         st.html(market_hours_note())
-        option, adjust = st.columns([3, 2], vertical_alignment="center")
-        option.html(write_up_note(settings))
+        st.html(write_up_note(settings))
+        watch, adjust = st.columns(2)
+        count = len(settings.watchlist)
+        with watch.popover(
+            f"Watchlist ({count})" if count else "Watchlist",
+            icon=":material/star:",
+            width="stretch",
+            help="Stocks every scan always checks",
+        ):
+            watchlist_editor(settings, "top")
         with adjust.popover("Scan settings", icon=":material/tune:", width="stretch"):
             screening_settings(settings)
     if run and not running:
@@ -178,7 +189,6 @@ def scan_page(settings: Settings) -> None:
         return
     chosen = scan_picker(scans)
     show_scan(chosen, settings, previous_with_movers(scans, chosen))
-    watchlist_section(chosen, settings)
 
 
 WATCH_STATUS = {
@@ -207,12 +217,18 @@ def watchlist_section(scan_id: int | None, settings: Settings) -> None:
     st.html("<div class='ms-gap'></div>")
     head, edit = st.columns([4, 1], vertical_alignment="center")
     head.html(f"<div class='ms-label'>Watchlist <span>{len(settings.watchlist)}</span></div>")
-    with edit.popover("Edit watchlist", icon=":material/edit:", width="stretch"):
-        watchlist_editor(settings)
+    empty = not settings.watchlist
+    with edit.popover(
+        "Add stocks" if empty else "Edit watchlist",
+        icon=":material/add:" if empty else ":material/edit:",
+        type="primary" if empty else "secondary",
+        width="stretch",
+    ):
+        watchlist_editor(settings, "panel")
     if message := st.session_state.pop("watchlist_flash", None):
         st.success(message, icon=":material/check:")
     if message := st.session_state.pop("watch_toast", None):
-        st.toast(message, icon=":material/arrow_upward:")
+        st.toast(message, icon=":material/arrow_downward:")
     if entries:
         order = [item["quote"]["symbol"] for item in scan_candidates(scan_id)]
         movers = {symbol: rank for rank, symbol in enumerate(order, 1)}
@@ -228,7 +244,7 @@ def watchlist_section(scan_id: int | None, settings: Settings) -> None:
             symbol = symbols[cells[0][0]]
             if symbol in movers:
                 st.session_state[f"picked_{scan_id}"] = order.index(symbol)
-                st.session_state.watch_toast = f"Showing {symbol}'s write-up above"
+                st.session_state.watch_toast = f"Showing {symbol}'s write-up below"
             else:
                 st.session_state.watch_note = (
                     f"{symbol} is not a mover in this scan, so it has no write-up."
@@ -279,14 +295,14 @@ def watchlist_section(scan_id: int | None, settings: Settings) -> None:
                 "Price": st.column_config.Column(width=70),
                 "Time (ET)": st.column_config.TextColumn(width=70),
                 "Status": st.column_config.TextColumn(
-                    help="Movers have a write-up in the table above."
+                    help="Movers have a write-up with the movers below."
                 ),
             },
         )
         if note := st.session_state.pop("watch_note", None):
             st.caption(note)
         elif any(symbol in movers for symbol in symbols):
-            st.caption("Click a mover to show its write-up above.")
+            st.caption("Click a mover to show its write-up below.")
         if settings.watchlist != [quote["symbol"] for quote in entries]:
             st.caption("You changed the watchlist after this scan. The next scan uses the new one.")
     elif settings.watchlist:
@@ -303,28 +319,68 @@ def watchlist_section(scan_id: int | None, settings: Settings) -> None:
         )
 
 
-def watchlist_editor(settings: Settings) -> None:
-    with st.form("watchlist_form", border=False):
+@st.cache_data(ttl=600, show_spinner=False)
+def watch_choices(folder: str) -> dict[str, str]:
+    """Every US stock and ETF from the latest symbol download: symbol -> short name.
+
+    Read from the files a scan saves, so opening the editor never downloads anything.
+    `folder` is the data folder, part of the cache key, so each folder gets its own list.
+    """
+    try:
+        funds = load_funds(Path(folder))
+        stocks = {
+            item.symbol: company_name(item.symbol, item.name)
+            for item in cached_listings(Path(folder))
+        }
+    except (OSError, ValueError):
+        return {}
+    return dict(sorted({**funds, **stocks}.items()))
+
+
+def watchlist_editor(settings: Settings, place: str) -> None:
+    """Pick stocks by company name or ticker; a ticker not in the list can be typed too."""
+    names = watch_choices(str(data_directory()))
+    if not names:
+        watch_choices.clear()  # retry after the first scan saves the list
+    options = list(dict.fromkeys([*settings.watchlist, *names]))
+    with st.form(f"watchlist_form_{place}", border=False):
         chosen = st.multiselect(
             "Stocks to always check",
-            settings.watchlist,
+            options,
             default=settings.watchlist,
+            format_func=lambda symbol: f"{symbol} · {names[symbol]}" if symbol in names else symbol,
             accept_new_options=True,
             max_selections=WATCHLIST_LIMIT,
-            placeholder="Type a ticker, then press Enter",
+            filter_mode="contains",
+            select_all=False,  # "select all matches" would add dozens by mistake
+            placeholder="Search by company or ticker, such as Apple or AAPL",
         )
         saved = st.form_submit_button("Save watchlist", type="primary", width="stretch")
-        st.caption(f"Up to {WATCHLIST_LIMIT} stocks or ETFs. Applies to the next scan.")
+        st.caption(
+            f"Search {len(names):,} US stocks and ETFs by name or ticker, or type any ticker. "
+            f"Up to {WATCHLIST_LIMIT}. Applies to the next scan."
+            if names
+            else f"Type a ticker, then press Enter. Up to {WATCHLIST_LIMIT}. Run a scan once "
+            "to search by company name too."
+        )
     if not saved:
         return
     bad = []
     for symbol in chosen:
         try:
-            ticker(symbol)
+            clean = ticker(symbol)
         except ValueError:
             bad.append(symbol)
+            continue
+        # A typed word such as "microsoft" is a search, not a ticker: US tickers have at
+        # most five letters before any class suffix.
+        if names and clean not in names and len(clean.split("-")[0]) > 5:
+            bad.append(symbol)
     if bad:
-        st.error(f"Not a ticker symbol: {', '.join(bad)}. Use symbols like AAPL or BRK.B.")
+        st.error(
+            f"Not a ticker symbol: {', '.join(bad)}. Search by company name and pick it from "
+            "the list, or type a ticker such as AAPL or BRK.B."
+        )
         return
     try:
         updated = Settings(**{**settings.model_dump(), "watchlist": chosen})
@@ -336,7 +392,13 @@ def watchlist_editor(settings: Settings) -> None:
         st.error("The watchlist could not be saved. Check permissions for your app data folder.")
         return
     st.session_state.settings = updated
-    st.session_state.watchlist_flash = "Watchlist saved. The next scan checks these stocks."
+    unknown = [symbol for symbol in updated.watchlist if names and symbol not in names]
+    st.session_state.watchlist_flash = "Watchlist saved. The next scan checks these stocks." + (
+        f" Not in the US stock list: {', '.join(unknown)}. If that isn't a real ticker, "
+        "the scan will show it as not found."
+        if unknown
+        else ""
+    )
     st.rerun()
 
 
@@ -684,7 +746,7 @@ def research_label(analysis: dict | None) -> str:
 
 
 def rank_changes(rows: list[dict], previous: list[dict] | None) -> list[str]:
-    """How each mover's rank moved since the previous scan that day, in words."""
+    """How each mover's rank moved since the previous scan that day."""
     if previous is None:
         return [""] * len(rows)
     before = {item["quote"]["symbol"]: item["rank"] for item in previous}
@@ -694,9 +756,9 @@ def rank_changes(rows: list[dict], previous: list[dict] | None) -> list[str]:
         if old is None:
             changes.append("New")
         elif old > item["rank"]:
-            changes.append(f"Up {old - item['rank']}")
+            changes.append(f"▲ {old - item['rank']}")
         elif old < item["rank"]:
-            changes.append(f"Down {item['rank'] - old}")
+            changes.append(f"▼ {item['rank'] - old}")
         else:
             changes.append("")
     return changes
@@ -811,6 +873,7 @@ def show_scan(scan_id: int, settings: Settings, previous_id: int | None = None) 
         return
     rows = scan_candidates(scan_id)
     conditions(summary, settings)
+    watchlist_section(scan_id, settings)  # your own stocks first, then the movers
     if not rows:
         started = datetime.fromisoformat(summary["started_at"])
         if not premarket_open(started):
@@ -862,7 +925,11 @@ def show_scan(scan_id: int, settings: Settings, previous_id: int | None = None) 
                 "#": st.column_config.NumberColumn(width=36, help="Rank by size of gap"),
                 "Symbol": st.column_config.TextColumn(width=72, help="★ on your watchlist"),
                 "Change": st.column_config.TextColumn(
-                    width=66, help="Rank change since this morning's previous scan with movers"
+                    width=66,
+                    help=(
+                        "Rank change since this morning's previous scan with movers: "
+                        "▲ moved up, ▼ moved down, New wasn't listed"
+                    ),
                 ),
                 "Gap": st.column_config.Column(width=76),
                 "Price": st.column_config.Column(width=60),

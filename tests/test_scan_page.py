@@ -119,7 +119,7 @@ def test_rank_changes_against_previous_scan():
 
     now = [item("AAA", 1), item("BBB", 2), item("CCC", 3), item("DDD", 4)]
     before = [item("BBB", 1), item("AAA", 4), item("DDD", 4)]
-    assert rank_changes(now, before) == ["Up 3", "Down 1", "New", ""]
+    assert rank_changes(now, before) == ["▲ 3", "▼ 1", "New", ""]
     assert rank_changes(now, None) == ["", "", "", ""]
 
 

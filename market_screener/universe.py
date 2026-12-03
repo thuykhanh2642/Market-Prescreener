@@ -95,6 +95,33 @@ def parse_listings(nasdaq_text: str, other_text: str) -> list[Listing]:
     return sorted(listings.values(), key=lambda item: item.symbol)
 
 
+def parse_funds(nasdaq_text: str, other_text: str) -> dict[str, str]:
+    """ETFs from the same directory, symbol -> name, so a watchlist can find them by name."""
+    funds = {}
+    for text, column in ((nasdaq_text, "Symbol"), (other_text, "ACT Symbol")):
+        for row in _rows(text, column):
+            symbol = yahoo_symbol(row[column].strip())
+            if symbol and row["ETF"] == "Y" and row["Test Issue"] == "N":
+                funds.setdefault(symbol, row["Security Name"].strip())
+    return dict(sorted(funds.items()))
+
+
+def cached_listings(directory: Path | None = None) -> list[Listing]:
+    """The stocks saved by the latest scan's download, without downloading; [] if none yet."""
+    folder = (directory or data_directory()) / "universe"
+    paths = sorted(path for path in folder.glob("*.json") if not path.name.startswith("funds-"))
+    if not paths:
+        return []
+    return [Listing.model_validate(item) for item in json.loads(paths[-1].read_text("utf-8"))]
+
+
+def load_funds(directory: Path | None = None) -> dict[str, str]:
+    """The ETFs saved with the latest symbol download, or none yet."""
+    folder = (directory or data_directory()) / "universe"
+    paths = sorted(folder.glob("funds-*.json"))
+    return json.loads(paths[-1].read_text("utf-8")) if paths else {}
+
+
 def _download(url: str) -> str:
     with httpx.Client(timeout=30, follow_redirects=False) as client:
         response = client.get(url)
@@ -113,11 +140,13 @@ def load_universe(
     cached = folder / f"{today}.json"
     if cached.exists():
         return [Listing.model_validate(item) for item in json.loads(cached.read_text("utf-8"))]
-    listings = parse_listings(download(SOURCES["nasdaqlisted"]), download(SOURCES["otherlisted"]))
+    nasdaq, other = download(SOURCES["nasdaqlisted"]), download(SOURCES["otherlisted"])
+    listings = parse_listings(nasdaq, other)
     if len(listings) < 1000:
         raise ValueError("The symbol directory looks incomplete; try again later.")
     folder.mkdir(parents=True, exist_ok=True)
     for old in folder.glob("*.json"):
         old.unlink(missing_ok=True)
     cached.write_text(json.dumps([item.model_dump() for item in listings]), "utf-8")
+    (folder / f"funds-{today}.json").write_text(json.dumps(parse_funds(nasdaq, other)), "utf-8")
     return listings

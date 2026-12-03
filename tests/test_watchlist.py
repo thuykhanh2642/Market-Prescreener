@@ -96,7 +96,7 @@ def test_scan_page_shows_the_watchlist_and_marks_watched_movers(tmp_path, monkey
     save_settings(Settings(watchlist=["NVDA", "AAPL"]), tmp_path)
     app = scan_page(tmp_path, monkeypatch).run()
     assert not app.exception
-    movers, watch = (frame.value for frame in app.dataframe)
+    watch, movers = (frame.value for frame in app.dataframe)  # watchlist sits above movers
     assert list(movers["Symbol"]) == ["BIG", "★ NVDA"]
     assert list(watch["Symbol"]) == ["NVDA", "AAPL"]
     assert list(watch["Status"]) == ["Mover #2", "Under the 5% gap"]
@@ -114,3 +114,31 @@ def test_editing_the_watchlist_saves_it_for_the_next_scan(tmp_path, monkeypatch)
     assert [s.value for s in app.success] == ["Watchlist saved. The next scan checks these stocks."]
     assert any("The next scan checks these stocks: NVDA, BRK-B" in c.value for c in app.caption)
     assert json.loads((tmp_path / "settings.json").read_text())["watchlist"] == ["NVDA", "BRK-B"]
+
+
+def test_editor_finds_stocks_and_etfs_by_company_name(tmp_path, monkeypatch):
+    folder = tmp_path / "universe"
+    folder.mkdir()
+    stocks = [{"symbol": "AAPL", "name": "Apple Inc. - Common Stock", "exchange": "Nasdaq"}]
+    (folder / "2026-12-02.json").write_text(json.dumps(stocks))
+    (folder / "funds-2026-12-02.json").write_text(json.dumps({"SPY": "SPDR S&P 500 ETF Trust"}))
+    app = scan_page(tmp_path, monkeypatch).run()
+    assert not app.exception
+    boxes = [item for item in app.multiselect if item.label == "Stocks to always check"]
+    assert len(boxes) == 2  # one behind the top Watchlist button, one in the panel
+    assert boxes[0].options == ["AAPL · Apple Inc.", "SPY · SPDR S&P 500 ETF Trust"]
+    assert any("Search 2 US stocks and ETFs by name" in c.value for c in app.caption)
+
+
+def test_a_typed_company_name_is_not_saved_as_a_ticker(tmp_path, monkeypatch):
+    folder = tmp_path / "universe"
+    folder.mkdir()
+    stocks = [{"symbol": "MSFT", "name": "Microsoft Corporation", "exchange": "Nasdaq"}]
+    (folder / "2026-12-02.json").write_text(json.dumps(stocks))
+    app = scan_page(tmp_path, monkeypatch).run()
+    box = next(item for item in app.multiselect if item.label == "Stocks to always check")
+    box.set_value(["microsoft"])
+    next(b for b in app.button if b.label == "Save watchlist").click().run()
+    assert not app.exception
+    assert "Not a ticker symbol: microsoft" in app.error[0].value
+    assert load_settings(tmp_path).watchlist == []

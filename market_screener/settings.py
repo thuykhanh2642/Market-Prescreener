@@ -41,6 +41,9 @@ def home_network_host(host: str | None) -> bool:
         address = ipaddress.ip_address(host)
     except ValueError:
         name = host.lower().rstrip(".")
+        if re.fullmatch(r"0x[0-9a-f]+|[0-9]+", name):
+            # Resolvers read 134744072 or 0x08080808 as an IP address (here 8.8.8.8).
+            return False
         return name == "localhost" or "." not in name or name.endswith(HOME_NETWORK_SUFFIXES)
     if address.is_unspecified or address.is_link_local:
         return False
