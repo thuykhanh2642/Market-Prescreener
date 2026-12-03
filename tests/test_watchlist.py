@@ -171,3 +171,15 @@ def test_a_stock_added_after_a_scan_shows_that_scans_price(tmp_path, monkeypatch
         "Added after this scan",
     ]
     assert any("Added after this scan: AAPL, CHEAP, BIG, ZZZZ" in c.value for c in app.caption)
+
+
+def test_phones_get_the_columns_that_fit(tmp_path, monkeypatch):
+    mover = row("NVDA", 7.0).model_copy(update={"watchlist": True})
+    save_scan(scan_result(mover).model_copy(update={"watchlist": [mover]}), tmp_path)
+    save_settings(Settings(watchlist=["NVDA"]), tmp_path)
+    monkeypatch.setattr("market_screener.ui.phone", lambda: True)
+    app = scan_page(tmp_path, monkeypatch).run()
+    assert not app.exception
+    watch, movers = (list(frame.proto.column_order) for frame in app.dataframe)
+    assert watch == ["Symbol", "Gap", "Price", "Status"]
+    assert movers == ["#", "Symbol", "Gap", "Price"]

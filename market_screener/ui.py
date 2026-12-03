@@ -63,6 +63,18 @@ from market_screener.universe import cached_listings, load_funds
 from market_screener.websearch import company_name
 
 
+def phone() -> bool:
+    """Whether the browser is a phone, from its User-Agent ("Mobile" on iPhone and Android).
+
+    Streamlit cannot report the screen width, so tables use this to keep the columns
+    that matter within a phone's width instead of hiding them behind a sideways scroll.
+    """
+    try:
+        return "Mobi" in (st.context.headers.get("User-Agent") or "")
+    except Exception:  # no browser, such as in tests
+        return False
+
+
 def page_intro(title: str, purpose: str, notice: str | None = None) -> None:
     """The same header on every page: title, one-line purpose, and any limit to know."""
     st.header(title, anchor=False)
@@ -326,6 +338,7 @@ def watchlist_section(scan_id: int | None, settings: Settings) -> None:
         hide_index=True,
         width="stretch",
         on_select=pick_watched,
+        column_order=["Symbol", "Gap", "Price", "Status"] if phone() else None,
         selection_mode="single-cell",
         key=key,
         column_config={
@@ -963,11 +976,18 @@ def show_scan(scan_id: int, settings: Settings, previous_id: int | None = None) 
     table, detail = st.columns([5, 3], gap="large")
     with table:
         st.html(f"<div class='ms-label'>Movers <span>{len(rows)}</span></div>")
+        styled = movers_table(rows, previous, picked)
         st.dataframe(
-            movers_table(rows, previous, picked),
+            styled,
             hide_index=True,
             width="stretch",
             on_select=pick_mover,
+            # On a phone the research verdict shows in the write-up card underneath.
+            column_order=[
+                name for name in styled.data.columns if name not in ("Time (ET)", "Research")
+            ]
+            if phone()
+            else None,
             selection_mode="single-cell",
             key=key,
             column_config={
@@ -1384,6 +1404,7 @@ def history() -> None:
             on_select="rerun",
             selection_mode="multi-row",
             key=f"scan_table_{st.session_state.get('history_version', 0)}",
+            column_order=["Scanned (ET)", "Movers", "Researched"] if phone() else None,
             column_config={
                 "Stocks scanned": st.column_config.NumberColumn(format="localized"),
                 "Fresh prices": st.column_config.NumberColumn(format="localized"),

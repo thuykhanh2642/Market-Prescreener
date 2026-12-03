@@ -69,6 +69,7 @@ def test_schedule_keeps_going_after_a_failed_scan():
         "http://pc.local:11434",
         "http://100.101.1.2:11434",
         "http://127.0.0.1:11434",
+        "http://my-pc.tail1234.ts.net:11434",
     ],
 )
 def test_ollama_on_the_home_network_is_allowed(url):

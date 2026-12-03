@@ -116,6 +116,10 @@ button:disabled, button:disabled p, button:disabled span {{ color: {MUTED} !impo
 .ms-key.ms-none {{ border: 1px solid #5A6370; background: {GROUND}; }}
 .ms-filters {{ margin-top: 10px; font-size: 13px; color: {MUTED}; }}
 .ms-gap {{ height: 18px; }}
+/* Phones: less empty space above the page title. */
+@media (max-width: 640px) {{
+  [data-testid="stMainBlockContainer"] {{ padding-top: 3.5rem; }}
+}}
 /* The short watchlist table needs no search or download toolbar, which would cover
    the Edit watchlist button above it. */
 [class*="st-key-watch_"] [data-testid="stElementToolbar"] {{ display: none; }}
