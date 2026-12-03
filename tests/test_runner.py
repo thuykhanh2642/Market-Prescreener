@@ -1,10 +1,11 @@
 import json
+from datetime import timedelta
 
 from market_screener import pipeline, runner
 from market_screener.settings import Settings
 from market_screener.storage import save_scan, scan_candidates, scan_summary
 from tests.test_analysis import FakeProvider, answer
-from tests.test_pipeline import news, row, scan_result
+from tests.test_pipeline import NOW, news, row, scan_result
 
 
 def use_fakes(monkeypatch, tmp_path, model_ready=True):
@@ -112,3 +113,19 @@ def test_write_ups_setting_controls_new_scans(monkeypatch, tmp_path):
     settings = Settings(write_ups=False)
     runner.start_scan(settings, settings.write_ups, None)
     assert scan_summary(finish().scan_id)["research"] == "off"
+
+
+def test_skipped_write_ups_keep_the_news_for_research_remaining(monkeypatch, tmp_path):
+    use_fakes(monkeypatch, tmp_path, model_ready=False)
+    runner.start_scan(Settings(), research=True, firecrawl_key=None)
+    scan_id = finish().scan_id
+    saved = scan_candidates(scan_id)
+    assert all(item["evidence"] and item["analysis"] is None for item in saved)
+
+    # Hours later the model is back; the write-ups use the news saved at scan time.
+    use_fakes(monkeypatch, tmp_path)
+    monkeypatch.setattr(pipeline, "utcnow", lambda: NOW + timedelta(hours=6))
+    assert runner.start_research(scan_id, Settings(), None)
+    assert finish().done == 2
+    outcomes = [item["analysis"]["outcome"] for item in scan_candidates(scan_id)]
+    assert outcomes == ["Documented event", "No verified catalyst found"]

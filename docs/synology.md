@@ -2,7 +2,8 @@
 
 The NAS runs the app all the time and scans on a schedule. Write-ups still run on Ollama
 on your PC, which the NAS reaches over your home network. When the PC is off, scans still
-happen; open the scan later and choose **Research remaining** to add the write-ups.
+happen and save that morning's prices and news; open the scan later and choose **Research
+remaining** to write up the saved news.
 
 You need a Synology model that can install **Container Manager** from Package Center. That
 covers most "+" models (DS220+, DS920+, DS923+ and so on), not the "j" models.
@@ -110,7 +111,8 @@ The NAS then reaches Ollama on your PC through Tailscale too:
    through the firewall.
 
 Write-ups run whenever your PC is on and connected to Tailscale. When it is off, scans
-still run and save prices; open the scan later and choose **Research remaining**.
+still run and save prices and that morning's news; open the scan later and choose
+**Research remaining**.
 
 ## If something goes wrong
 

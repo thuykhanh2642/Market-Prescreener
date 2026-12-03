@@ -85,13 +85,19 @@ def research_command(result, scan_id: int, model: str | None) -> int:
 
     settings = load_settings()
     provider, problem = check_model(settings, model)
+    search = web_searcher(settings)
     if provider is None:
         print(f"Write-ups skipped: {problem}")
         if "not installed" in problem:
             print("Use --model NAME, or set the model in Connections.")
+        # Save the morning's news anyway, so a later write-up uses what was known then.
+        research_candidates(scan_id, result, settings, None, search=search)
+        print(
+            f"News saved for {len(result.candidates)} movers. "
+            "Choose Research remaining on this scan to write them up."
+        )
         return 1
 
-    search = web_searcher(settings)
     total = len(result.candidates)
     print(f"\nResearching {total} candidates with {provider.model}")
     if search:

@@ -9,6 +9,10 @@ from pydantic import BaseModel
 
 NewsFetcher = Callable[[str, int], list[dict]]
 
+# News gathered more than this long after the scan's prices may be missing items that
+# were listed that morning, or need a web search that can no longer be held to the scan.
+LATE_AFTER = timedelta(hours=1)
+
 
 class Evidence(BaseModel):
     id: str  # E1, E2, ... — the only thing the model may cite
@@ -29,6 +33,12 @@ class EvidenceSet(BaseModel):
     items: list[Evidence] = []
     web_search: str | None = None  # SearchStatus value when a web search was considered
     web_credits: int = 0
+    as_of: datetime | None = None  # the scan's price time; only news up to it is kept
+
+    @property
+    def late(self) -> bool:
+        """Gathered long after the scan, so the morning's news may no longer be listed."""
+        return self.as_of is not None and self.retrieved_at - self.as_of > LATE_AFTER
 
 
 def add_web_results(evidence: EvidenceSet, items: list[dict], status: str) -> EvidenceSet:
@@ -95,23 +105,29 @@ def gather_evidence(
     fetch: NewsFetcher = fetch_yahoo_news,
     now: datetime | None = None,
     limit: int = 10,
+    as_of: datetime | None = None,
 ) -> EvidenceSet:
-    """News published within the lookback window, newest first, de-duplicated by URL."""
+    """News published within the lookback window, newest first, de-duplicated by URL.
+
+    The window ends at `as_of` (the scan's price time) when given, so news fetched
+    later still shows only what was published by the time of the scan.
+    """
     now = now or datetime.now(UTC)
+    end = as_of or now
     try:
         raw_items = fetch(symbol, 20)
     except Exception:
         # Provider errors can include request details; record only the failure.
-        return EvidenceSet(symbol=symbol, retrieved_at=now, complete=False)
-    cutoff = now - timedelta(hours=lookback_hours)
+        return EvidenceSet(symbol=symbol, retrieved_at=now, complete=False, as_of=as_of)
+    cutoff = end - timedelta(hours=lookback_hours)
     seen: set[str] = set()
     parsed = []
     for raw in raw_items if isinstance(raw_items, list) else []:
         item = _parse(raw) if isinstance(raw, dict) else None
-        if item and cutoff <= item["published_at"] <= now + timedelta(minutes=5):
+        if item and cutoff <= item["published_at"] <= end + timedelta(minutes=5):
             if item["url"] not in seen:
                 seen.add(item["url"])
                 parsed.append(item)
     parsed.sort(key=lambda item: item["published_at"], reverse=True)
     items = [Evidence(id=f"E{i}", **item) for i, item in enumerate(parsed[:limit], 1)]
-    return EvidenceSet(symbol=symbol, retrieved_at=now, complete=True, items=items)
+    return EvidenceSet(symbol=symbol, retrieved_at=now, complete=True, items=items, as_of=as_of)

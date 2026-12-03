@@ -26,6 +26,7 @@ from market_screener.credentials import (
 from market_screener.diagnostics import (
     NEW_YORK,
 )
+from market_screener.evidence import EvidenceSet
 from market_screener.models import ModelListError, available_models
 from market_screener.settings import (
     DEFAULT_MODELS,
@@ -1028,6 +1029,7 @@ WEB_SEARCH_WORDS = {
     "not set up": "no web search (no Firecrawl key)",
     "skipped: credit cap reached": "web search skipped: this scan's credit cap was used up",
     "off": "web search off (Firecrawl credits per scan is 0)",
+    "skipped: too long after the scan": "web search skipped: too long after the scan",
 }
 
 
@@ -1126,6 +1128,8 @@ def write_up(item: dict, missing_reason: str = "") -> None:
             if evidence.get("web_credits"):
                 web += f" ({plural(evidence['web_credits'], 'credit')})"
             notes.append(web)
+        if evidence.get("retrieved_at") and EvidenceSet.model_validate(evidence).late:
+            notes.append("news fetched over an hour after the scan")
         if analysis.get("model"):
             notes.append(f"{analysis['model']}, {analysis.get('seconds') or 0:.1f}s")
         parts.append(f"<div class='ms-foot'>{html.escape(' · '.join(notes))}</div>")

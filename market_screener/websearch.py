@@ -40,6 +40,9 @@ class SearchStatus(StrEnum):
     KEY_REJECTED = "key rejected"
     RATE_LIMITED = "rate limited"
     FAILED = "failed"
+    # Firecrawl only searches back from now, so long after a scan it would mix in news
+    # published after the move; research is left incomplete instead.
+    LATE = "skipped: too long after the scan"
 
 
 SEARCH_FAILURES = {
@@ -48,6 +51,7 @@ SEARCH_FAILURES = {
     SearchStatus.KEY_REJECTED,
     SearchStatus.RATE_LIMITED,
     SearchStatus.FAILED,
+    SearchStatus.LATE,
 }
 
 
