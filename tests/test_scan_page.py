@@ -17,6 +17,7 @@ from market_screener.ui import (
     premarket_open,
     previous_with_movers,
     rank_changes,
+    source_line,
 )
 from tests.test_analysis import FakeProvider, answer
 from tests.test_pipeline import news, row, scan_result
@@ -74,6 +75,7 @@ def test_run_scan_shows_candidates_and_write_ups(app):
     # The first mover's write-up shows by default; model text is escaped, not markup.
     assert "Revenue rose to $13.8 million &lt;b&gt;fast&lt;/b&gt;." in page
     assert "href='https://news.example/BIG' target='_blank'" in page
+    assert "<span class='ms-src ms-src-other'>Other source</span>" in page
 
 
 def test_missing_model_skips_write_ups_with_a_reason(app, monkeypatch):
@@ -88,6 +90,15 @@ def test_missing_model_skips_write_ups_with_a_reason(app, monkeypatch):
     assert "Movers <span>2</span>" in page
     assert "Write-ups were skipped: Model &#x27;qwen3.5:9b&#x27; is not installed." in page
     assert any(b.key and b.key.startswith("research_remaining_") for b in app.button)
+
+
+def test_source_line_shows_publisher_kind_and_flags():
+    line = source_line(
+        {"title": "Acme <b>reportedly</b> in talks", "publisher": "Reuters & Co", "url": ""}
+    )
+    assert "<span class='ms-pub'>Reuters &amp; Co</span>" in line
+    assert "ms-src-news'>News report<" in line
+    assert "Unconfirmed wording" in line and "Price-move headline" not in line
 
 
 def run_and_wait(app) -> None:

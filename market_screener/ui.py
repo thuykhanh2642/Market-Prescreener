@@ -38,6 +38,7 @@ from market_screener.settings import (
     save_settings,
     ticker,
 )
+from market_screener.sources import SourceKind, label, support_note
 from market_screener.storage import (
     delete_all_history,
     delete_data_checks,
@@ -1030,6 +1031,29 @@ WEB_SEARCH_WORDS = {
 }
 
 
+SOURCE_CLASSES = {
+    SourceKind.FILING: "ms-src-primary",
+    SourceKind.COMPANY: "ms-src-company",
+    SourceKind.NEWS: "ms-src-news",
+    SourceKind.COMMENTARY: "ms-src-commentary",
+    SourceKind.OTHER: "ms-src-other",
+}
+
+
+def source_line(item: dict) -> str:
+    """Publisher, source kind and wording flags for one news item, as a small line."""
+    tag = label(item)
+    bits = []
+    if tag.publisher:
+        bits.append(f"<span class='ms-pub'>{html.escape(tag.publisher)}</span>")
+    bits.append(f"<span class='ms-src {SOURCE_CLASSES[tag.kind]}'>{tag.kind.value}</span>")
+    if tag.unconfirmed:
+        bits.append("<span class='ms-src ms-src-warn'>Unconfirmed wording</span>")
+    if tag.move_story:
+        bits.append("<span class='ms-src ms-src-warn'>Price-move headline</span>")
+    return f"<div class='ms-srcline'>{''.join(bits)}</div>"
+
+
 def write_up(item: dict, missing_reason: str = "") -> None:
     """One mover's write-up: outcome, explanation, doubt about the link, and sources."""
     quote, analysis, evidence = item["quote"], item["analysis"], item["evidence"] or {}
@@ -1071,22 +1095,28 @@ def write_up(item: dict, missing_reason: str = "") -> None:
             )
 
         citations = analysis.get("citations") or []
+        by_id = {e.get("id"): e for e in evidence.get("items") or []}
         if citations:
             parts.append("<div class='ms-sub'>Sources</div><ol>")
-            for citation in citations:
+            cited_items = [by_id.get(c["id"], c) for c in citations]
+            for citation, source in zip(citations, cited_items, strict=True):
                 parts.append(
-                    f"<li><span>{html.escape(citation['id'])}</span>"
-                    f"{link(citation['title'], citation['url'])}</li>"
+                    f"<li><span class='ms-eid'>{html.escape(citation['id'])}</span>"
+                    f"{link(citation['title'], citation['url'])}{source_line(source)}</li>"
                 )
             parts.append("</ol>")
+            note = support_note([label(source) for source in cited_items])
+            if note:
+                parts.append(f"<p class='ms-srcnote'>{html.escape(note)}</p>")
         cited = {citation["id"] for citation in citations}
         others = [e for e in evidence.get("items") or [] if e.get("id") not in cited][:5]
         if others:
             parts.append("<div class='ms-sub'>Also looked at</div><ol>")
             for other in others:
                 parts.append(
-                    f"<li><span>{html.escape(other.get('id', ''))}</span>"
-                    f"{link(other.get('title', ''), other.get('url', ''))}</li>"
+                    f"<li><span class='ms-eid'>{html.escape(other.get('id', ''))}</span>"
+                    f"{link(other.get('title', ''), other.get('url', ''))}"
+                    f"{source_line(other)}</li>"
                 )
             parts.append("</ol>")
         notes = [plural(len(evidence.get("items") or []), "news item")]

@@ -132,7 +132,18 @@ button:disabled, button:disabled p, button:disabled span {{ color: {MUTED} !impo
 .ms-writeup .ms-unc {{ color: {MUTED}; font-size: 14px; }}
 .ms-writeup ol {{ margin: 14px 0 0; padding-left: 0; list-style: none; font-size: 14px; }}
 .ms-writeup li {{ margin: 6px 0; max-width: 65ch; }}
-.ms-writeup li span {{ color: {MUTED}; margin-right: 8px; font-variant-numeric: tabular-nums; }}
+.ms-writeup li .ms-eid {{ color: {MUTED}; margin-right: 8px; font-variant-numeric: tabular-nums; }}
+.ms-writeup .ms-srcline {{ display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+  margin: 3px 0 0; font-size: 12px; }}
+.ms-writeup .ms-pub {{ color: {MUTED}; }}
+.ms-writeup .ms-src {{ font-weight: 600; padding: 0 7px; border-radius: 999px; border: 1px solid;
+  line-height: 18px; white-space: nowrap; }}
+.ms-src-primary {{ color: {GREEN}; border-color: #2F6B52; }}
+.ms-src-news {{ color: #8DB8EE; border-color: #2F4F78; }}
+.ms-src-company {{ color: {TEXT}; border-color: #4A525E; }}
+.ms-src-commentary, .ms-src-other {{ color: {MUTED}; border-color: #3A414C; }}
+.ms-src-warn {{ color: {AMBER}; border-color: #6B5320; }}
+.ms-writeup p.ms-srcnote {{ color: {AMBER}; font-size: 14px; margin-top: 8px; }}
 .ms-writeup a {{ color: #8DB8EE; text-underline-offset: 3px; }}
 .ms-writeup .ms-foot {{ margin-top: 16px; padding-top: 12px; border-top: 1px solid {BORDER};
   font-size: 13px; color: {MUTED}; }}
