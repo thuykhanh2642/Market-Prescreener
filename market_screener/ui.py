@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import html
+import json
 import sqlite3
 from datetime import datetime
 from datetime import time as clock
@@ -44,6 +45,7 @@ from market_screener.storage import (
     recent_data_checks,
     recent_scans,
     scan_candidates,
+    scan_json_path,
     scan_summary,
 )
 from market_screener.theme import (
@@ -154,16 +156,8 @@ def scan_page(settings: Settings) -> None:
             disabled=running,
         )
         st.html(market_hours_note())
-        st.html(write_up_note(settings))
-        watch, adjust = st.columns(2)
-        count = len(settings.watchlist)
-        with watch.popover(
-            f"Watchlist ({count})" if count else "Watchlist",
-            icon=":material/star:",
-            width="stretch",
-            help="Stocks every scan always checks",
-        ):
-            watchlist_editor(settings, "top")
+        option, adjust = st.columns([3, 2], vertical_alignment="center")
+        option.html(write_up_note(settings))
         with adjust.popover("Scan settings", icon=":material/tune:", width="stretch"):
             screening_settings(settings)
     if run and not running:
@@ -206,8 +200,36 @@ def watch_status(quote: dict, movers: dict[str, int], minimum_gap: float) -> str
     if rank := movers.get(quote["symbol"]):
         return f"Mover #{rank}"
     if quote["status"] == "Fresh":
+        gap = quote.get("gap_pct")
+        if gap is not None and abs(gap) >= minimum_gap and not quote.get("watchlist"):
+            return "Not a mover: added after this scan"
         return f"Under the {minimum_gap:g}% gap"
     return WATCH_STATUS.get(quote["status"], quote["status"])
+
+
+@st.cache_data(max_entries=4, show_spinner=False)
+def scan_file_rows(path: str, modified: float) -> dict[str, dict]:
+    """Every stock's row in a saved scan file, by symbol (`modified` keys the cache)."""
+    data = json.loads(Path(path).read_text("utf-8"))
+    return {row["symbol"]: row for row in data.get("rows") or []}
+
+
+def watch_rows(summary: dict | None, symbols: list[str]) -> dict[str, dict]:
+    """The shown scan's row for each watchlist stock, including ones added after it.
+
+    The scan summary keeps the stocks that were on the watchlist then; the scan's file
+    keeps every stock, so a stock added later still shows the price that scan saw.
+    """
+    rows = {quote["symbol"]: quote for quote in (summary or {}).get("watchlist") or []}
+    missing = [symbol for symbol in symbols if symbol not in rows]
+    if summary and missing:
+        path = scan_json_path(datetime.fromisoformat(summary["started_at"]))
+        try:
+            saved = scan_file_rows(str(path), path.stat().st_mtime)
+        except (OSError, ValueError, KeyError):
+            saved = {}
+        rows.update({symbol: saved[symbol] for symbol in missing if symbol in saved})
+    return rows
 
 
 def watchlist_section(scan_id: int | None, settings: Settings) -> None:
@@ -224,99 +246,112 @@ def watchlist_section(scan_id: int | None, settings: Settings) -> None:
         type="primary" if empty else "secondary",
         width="stretch",
     ):
-        watchlist_editor(settings, "panel")
+        watchlist_editor(settings)
     if message := st.session_state.pop("watchlist_flash", None):
         st.success(message, icon=":material/check:")
     if message := st.session_state.pop("watch_toast", None):
         st.toast(message, icon=":material/arrow_downward:")
-    if entries:
-        order = [item["quote"]["symbol"] for item in scan_candidates(scan_id)]
-        movers = {symbol: rank for rank, symbol in enumerate(order, 1)}
-        minimum = (summary.get("filters") or {}).get("minimum_gap", settings.minimum_gap)
-        symbols = [quote["symbol"] for quote in entries]
-        key = f"watch_{scan_id}"
-
-        def pick_watched() -> None:
-            """A mover opens its write-up above; anything else says why there is none."""
-            cells = st.session_state[key].selection.cells
-            if not cells or cells[0][0] >= len(symbols):
-                return
-            symbol = symbols[cells[0][0]]
-            if symbol in movers:
-                st.session_state[f"picked_{scan_id}"] = order.index(symbol)
-                st.session_state.watch_toast = f"Showing {symbol}'s write-up below"
-            else:
-                st.session_state.watch_note = (
-                    f"{symbol} is not a mover in this scan, so it has no write-up."
-                )
-
-        frame = pd.DataFrame(
-            [
-                {
-                    "Symbol": quote["symbol"],
-                    "Name": company_name(quote["symbol"], quote.get("name") or ""),
-                    "Gap": quote.get("gap_pct"),
-                    "Price": quote.get("premarket_price"),
-                    "Time (ET)": clock_et(quote.get("premarket_time")),
-                    "Status": watch_status(quote, movers, minimum),
-                }
-                for quote in entries
-            ]
-        )
-        styled = (
-            frame.style.map(
-                lambda gap: (
-                    f"background-color: {fill}; font-weight: 600" if (fill := gap_fill(gap)) else ""
-                ),
-                subset=["Gap"],
-            )
-            .map(
-                lambda status: (
-                    f"color: {TEXT}; font-weight: 600"
-                    if status.startswith("Mover")
-                    else f"color: {MUTED}"
-                ),
-                subset=["Status"],
-            )
-            .format({"Gap": "{:+.1f}%", "Price": "{:,.2f}"}, na_rep="—")
-            .hide(axis="index")
-        )
-        st.dataframe(
-            styled,
-            hide_index=True,
-            width="stretch",
-            on_select=pick_watched,
-            selection_mode="single-cell",
-            key=key,
-            column_config={
-                "Symbol": st.column_config.TextColumn(width=72),
-                "Name": st.column_config.TextColumn(width="medium"),
-                "Gap": st.column_config.Column(width=76),
-                "Price": st.column_config.Column(width=70),
-                "Time (ET)": st.column_config.TextColumn(width=70),
-                "Status": st.column_config.TextColumn(
-                    help="Movers have a write-up with the movers below."
-                ),
-            },
-        )
-        if note := st.session_state.pop("watch_note", None):
-            st.caption(note)
-        elif any(symbol in movers for symbol in symbols):
-            st.caption("Click a mover to show its write-up below.")
-        if settings.watchlist != [quote["symbol"] for quote in entries]:
-            st.caption("You changed the watchlist after this scan. The next scan uses the new one.")
-    elif settings.watchlist:
-        st.caption(
-            "The next scan checks these stocks: "
-            + ", ".join(settings.watchlist)
-            + (". This scan ran before they were on your watchlist." if summary else ".")
-        )
-    else:
+    if not settings.watchlist:
         st.caption(
             "Add stocks you always want checked. Every scan shows their premarket price, "
             "and they count as movers, with a write-up, whenever they gap at least the "
             "minimum, even if they are below your price or volume floor."
         )
+        return
+    symbols = settings.watchlist
+    rows = watch_rows(summary, symbols)
+    names = watch_choices(str(data_directory()))
+    order = [item["quote"]["symbol"] for item in scan_candidates(scan_id)] if scan_id else []
+    movers = {symbol: rank for rank, symbol in enumerate(order, 1)}
+    minimum = ((summary or {}).get("filters") or {}).get("minimum_gap", settings.minimum_gap)
+    watched_then = {quote["symbol"] for quote in entries}
+    key = f"watch_{scan_id}"
+
+    def pick_watched() -> None:
+        """A mover opens its write-up below; anything else says why there is none."""
+        cells = st.session_state[key].selection.cells
+        if not cells or cells[0][0] >= len(symbols):
+            return
+        symbol = symbols[cells[0][0]]
+        if symbol in movers:
+            st.session_state[f"picked_{scan_id}"] = order.index(symbol)
+            st.session_state.watch_toast = f"Showing {symbol}'s write-up below"
+        else:
+            st.session_state.watch_note = (
+                f"{symbol} is not a mover in this scan, so it has no write-up."
+            )
+
+    def status(symbol: str) -> str:
+        if summary is None:
+            return "Checked from your first scan"
+        if symbol in rows:
+            return watch_status(rows[symbol], movers, minimum)
+        return "Not in this scan" if symbol in watched_then else "Added after this scan"
+
+    frame = pd.DataFrame(
+        [
+            {
+                "Symbol": symbol,
+                "Name": company_name(symbol, rows.get(symbol, {}).get("name") or "")
+                if symbol in rows
+                else names.get(symbol, ""),
+                "Gap": rows.get(symbol, {}).get("gap_pct"),
+                "Price": rows.get(symbol, {}).get("premarket_price"),
+                "Time (ET)": clock_et(rows.get(symbol, {}).get("premarket_time")),
+                "Status": status(symbol),
+            }
+            for symbol in symbols
+        ]
+    )
+    styled = (
+        frame.style.map(
+            lambda gap: (
+                f"background-color: {fill}; font-weight: 600" if (fill := gap_fill(gap)) else ""
+            ),
+            subset=["Gap"],
+        )
+        .map(
+            lambda text: (
+                f"color: {TEXT}; font-weight: 600"
+                if text.startswith("Mover")
+                else f"color: {MUTED}"
+            ),
+            subset=["Status"],
+        )
+        .format({"Gap": "{:+.1f}%", "Price": "{:,.2f}"}, na_rep="—")
+        .hide(axis="index")
+    )
+    st.dataframe(
+        styled,
+        hide_index=True,
+        width="stretch",
+        on_select=pick_watched,
+        selection_mode="single-cell",
+        key=key,
+        column_config={
+            "Symbol": st.column_config.TextColumn(width=72),
+            "Name": st.column_config.TextColumn(width="medium"),
+            "Gap": st.column_config.Column(width=76),
+            "Price": st.column_config.Column(width=70),
+            "Time (ET)": st.column_config.TextColumn(width=70),
+            "Status": st.column_config.TextColumn(
+                help="Movers have a write-up with the movers below."
+            ),
+        },
+    )
+    added = [symbol for symbol in symbols if summary and symbol not in watched_then]
+    notes = []
+    if note := st.session_state.pop("watch_note", None):
+        notes.append(note)
+    elif movers.keys() & set(symbols):
+        notes.append("Click a mover to show its write-up below.")
+    if added:
+        notes.append(
+            f"Added after this scan: {', '.join(added)}. Prices are from this scan; "
+            "from the next scan on they count as movers whenever they gap enough."
+        )
+    for text in notes:
+        st.caption(text)
 
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -337,13 +372,13 @@ def watch_choices(folder: str) -> dict[str, str]:
     return dict(sorted({**funds, **stocks}.items()))
 
 
-def watchlist_editor(settings: Settings, place: str) -> None:
+def watchlist_editor(settings: Settings) -> None:
     """Pick stocks by company name or ticker; a ticker not in the list can be typed too."""
     names = watch_choices(str(data_directory()))
     if not names:
         watch_choices.clear()  # retry after the first scan saves the list
     options = list(dict.fromkeys([*settings.watchlist, *names]))
-    with st.form(f"watchlist_form_{place}", border=False):
+    with st.form("watchlist_form", border=False):
         chosen = st.multiselect(
             "Stocks to always check",
             options,
@@ -393,11 +428,25 @@ def watchlist_editor(settings: Settings, place: str) -> None:
         return
     st.session_state.settings = updated
     unknown = [symbol for symbol in updated.watchlist if names and symbol not in names]
-    st.session_state.watchlist_flash = "Watchlist saved. The next scan checks these stocks." + (
-        f" Not in the US stock list: {', '.join(unknown)}. If that isn't a real ticker, "
-        "the scan will show it as not found."
-        if unknown
-        else ""
+    added = [symbol for symbol in updated.watchlist if symbol not in settings.watchlist]
+    removed = [symbol for symbol in settings.watchlist if symbol not in updated.watchlist]
+    changes = " · ".join(
+        part
+        for part in (
+            f"Added {', '.join(added)}" if added else "",
+            f"Removed {', '.join(removed)}" if removed else "",
+        )
+        if part
+    )
+    st.session_state.watchlist_flash = (
+        (changes or "Watchlist saved")
+        + "."
+        + (
+            f" Not in the US stock list: {', '.join(unknown)}. If that isn't a real ticker, "
+            "the scan will show it as not found."
+            if unknown
+            else ""
+        )
     )
     st.rerun()
 

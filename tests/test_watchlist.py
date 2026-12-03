@@ -111,8 +111,11 @@ def test_editing_the_watchlist_saves_it_for_the_next_scan(tmp_path, monkeypatch)
     next(b for b in app.button if b.label == "Save watchlist").click().run()
     assert not app.exception
     assert load_settings(tmp_path).watchlist == ["NVDA", "BRK-B"]
-    assert [s.value for s in app.success] == ["Watchlist saved. The next scan checks these stocks."]
-    assert any("The next scan checks these stocks: NVDA, BRK-B" in c.value for c in app.caption)
+    assert [s.value for s in app.success] == ["Added NVDA, BRK-B."]
+    # The list shows straight away, before any new scan.
+    table = app.dataframe[0].value
+    assert list(table["Symbol"]) == ["NVDA", "BRK-B"]
+    assert list(table["Status"]) == ["Added after this scan"] * 2
     assert json.loads((tmp_path / "settings.json").read_text())["watchlist"] == ["NVDA", "BRK-B"]
 
 
@@ -125,7 +128,7 @@ def test_editor_finds_stocks_and_etfs_by_company_name(tmp_path, monkeypatch):
     app = scan_page(tmp_path, monkeypatch).run()
     assert not app.exception
     boxes = [item for item in app.multiselect if item.label == "Stocks to always check"]
-    assert len(boxes) == 2  # one behind the top Watchlist button, one in the panel
+    assert len(boxes) == 1  # one place to edit it: the Watchlist panel
     assert boxes[0].options == ["AAPL · Apple Inc.", "SPY · SPDR S&P 500 ETF Trust"]
     assert any("Search 2 US stocks and ETFs by name" in c.value for c in app.caption)
 
@@ -142,3 +145,29 @@ def test_a_typed_company_name_is_not_saved_as_a_ticker(tmp_path, monkeypatch):
     assert not app.exception
     assert "Not a ticker symbol: microsoft" in app.error[0].value
     assert load_settings(tmp_path).watchlist == []
+
+
+def test_a_stock_added_after_a_scan_shows_that_scans_price(tmp_path, monkeypatch):
+    from market_screener.storage import scan_json_path
+
+    result = scan_result(row("BIG", 20.0))
+    calm = row("AAPL", 0.8)
+    jumpy = row("CHEAP", 9.0)  # gapped enough but was not watched, so not a mover then
+    result = result.model_copy(update={"rows": [*result.rows, calm, jumpy]})
+    save_scan(result, tmp_path)
+    path = scan_json_path(result.started_at, tmp_path)
+    path.parent.mkdir(parents=True)
+    path.write_text(result.model_dump_json())
+    save_settings(Settings(watchlist=["AAPL", "CHEAP", "BIG", "ZZZZ"]), tmp_path)
+    app = scan_page(tmp_path, monkeypatch).run()
+    assert not app.exception
+    table = app.dataframe[0].value
+    assert list(table["Price"].round(2))[:3] == [10.08, 10.9, 12.0]
+    assert table["Price"].isna().iloc[3]  # ZZZZ is in no scan
+    assert list(table["Status"]) == [
+        "Under the 5% gap",
+        "Not a mover: added after this scan",
+        "Mover #1",
+        "Added after this scan",
+    ]
+    assert any("Added after this scan: AAPL, CHEAP, BIG, ZZZZ" in c.value for c in app.caption)
