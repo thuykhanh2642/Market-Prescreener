@@ -102,7 +102,7 @@ def connections_app(tmp_path, monkeypatch, listing):
     monkeypatch.setattr("market_screener.ui.available_models", listing)
     cached_models.clear()  # Streamlit's cache outlives a single AppTest run
     app = AppTest.from_file(SCRIPT).run()
-    return app.switch_page("pages/connections.py").run()
+    return app.switch_page("views/connections.py").run()
 
 
 def test_connections_offers_installed_ollama_models(tmp_path, monkeypatch):
@@ -131,3 +131,14 @@ def test_connections_will_not_save_an_unsupported_provider(tmp_path, monkeypatch
     assert not [b for b in app.button if b.label == "Save connection"]
     assert any("can't use Claude API yet" in item.value for item in app.info)
     assert any(field.label == "Claude API key" for field in app.text_input)  # key still storable
+
+
+def test_saving_a_listed_model_clears_the_not_in_list_note(tmp_path, monkeypatch):
+    installed = [("llama4:8b", "llama4:8b")]  # the default model is not installed
+    app = connections_app(tmp_path, monkeypatch, lambda provider, settings, key: installed)
+    note = "The saved model, qwen3.5:9b, is not in this list. Pick one and save."
+    assert note in [item.value for item in app.caption]
+    next(b for b in app.button if b.label == "Save connection").click().run()
+    assert not app.exception
+    assert note not in [item.value for item in app.caption]
+    assert [item.value for item in app.success] == ["Connection settings saved."]

@@ -5,23 +5,35 @@ import html
 import sqlite3
 from datetime import datetime
 from datetime import time as clock
+from urllib.parse import urlsplit
 
 import pandas as pd
 import streamlit as st
 from pydantic import ValidationError
 
 from market_screener import runner
-from market_screener.credentials import CredentialError, forget_key, remember_key, saved_key
+from market_screener.credentials import (
+    ENVIRONMENT_NAMES,
+    CredentialError,
+    environment_key,
+    forget_key,
+    remember_key,
+    saved_key,
+    secure_storage,
+)
 from market_screener.diagnostics import (
     NEW_YORK,
 )
 from market_screener.models import ModelListError, available_models
 from market_screener.settings import (
     DEFAULT_MODELS,
+    WATCHLIST_LIMIT,
     Provider,
     Settings,
+    hosted,
     load_settings,
     save_settings,
+    ticker,
 )
 from market_screener.storage import (
     delete_all_history,
@@ -40,8 +52,10 @@ from market_screener.theme import (
     MUTED,
     RED,
     SELECTED,
+    TEXT,
     gap_fill,
 )
+from market_screener.websearch import company_name
 
 
 def page_intro(title: str, purpose: str, notice: str | None = None) -> None:
@@ -160,9 +174,170 @@ def scan_page(settings: Settings) -> None:
             "show how many prices are fresh, and the biggest movers appear here with an AI "
             "write-up of why each may be moving."
         )
+        watchlist_section(None, settings)
         return
     chosen = scan_picker(scans)
     show_scan(chosen, settings, previous_with_movers(scans, chosen))
+    watchlist_section(chosen, settings)
+
+
+WATCH_STATUS = {
+    "Stale": "Stale price",
+    "No premarket price today": "No premarket trading yet",
+    "No previous close": "No previous close",
+    "Not a stock": "Not a stock or ETF",
+    "No quote returned": "Not found on Yahoo Finance",
+    "Retrieval failed": "Could not fetch",
+}
+
+
+def watch_status(quote: dict, movers: dict[str, int], minimum_gap: float) -> str:
+    """Where a watchlist stock stood in a scan, in a few words."""
+    if rank := movers.get(quote["symbol"]):
+        return f"Mover #{rank}"
+    if quote["status"] == "Fresh":
+        return f"Under the {minimum_gap:g}% gap"
+    return WATCH_STATUS.get(quote["status"], quote["status"])
+
+
+def watchlist_section(scan_id: int | None, settings: Settings) -> None:
+    """The watchlist's prices in the shown scan, and the editor for the next scan."""
+    summary = scan_summary(scan_id) if scan_id else None
+    entries = (summary or {}).get("watchlist") or []
+    st.html("<div class='ms-gap'></div>")
+    head, edit = st.columns([4, 1], vertical_alignment="center")
+    head.html(f"<div class='ms-label'>Watchlist <span>{len(settings.watchlist)}</span></div>")
+    with edit.popover("Edit watchlist", icon=":material/edit:", width="stretch"):
+        watchlist_editor(settings)
+    if message := st.session_state.pop("watchlist_flash", None):
+        st.success(message, icon=":material/check:")
+    if message := st.session_state.pop("watch_toast", None):
+        st.toast(message, icon=":material/arrow_upward:")
+    if entries:
+        order = [item["quote"]["symbol"] for item in scan_candidates(scan_id)]
+        movers = {symbol: rank for rank, symbol in enumerate(order, 1)}
+        minimum = (summary.get("filters") or {}).get("minimum_gap", settings.minimum_gap)
+        symbols = [quote["symbol"] for quote in entries]
+        key = f"watch_{scan_id}"
+
+        def pick_watched() -> None:
+            """A mover opens its write-up above; anything else says why there is none."""
+            cells = st.session_state[key].selection.cells
+            if not cells or cells[0][0] >= len(symbols):
+                return
+            symbol = symbols[cells[0][0]]
+            if symbol in movers:
+                st.session_state[f"picked_{scan_id}"] = order.index(symbol)
+                st.session_state.watch_toast = f"Showing {symbol}'s write-up above"
+            else:
+                st.session_state.watch_note = (
+                    f"{symbol} is not a mover in this scan, so it has no write-up."
+                )
+
+        frame = pd.DataFrame(
+            [
+                {
+                    "Symbol": quote["symbol"],
+                    "Name": company_name(quote["symbol"], quote.get("name") or ""),
+                    "Gap": quote.get("gap_pct"),
+                    "Price": quote.get("premarket_price"),
+                    "Time (ET)": clock_et(quote.get("premarket_time")),
+                    "Status": watch_status(quote, movers, minimum),
+                }
+                for quote in entries
+            ]
+        )
+        styled = (
+            frame.style.map(
+                lambda gap: (
+                    f"background-color: {fill}; font-weight: 600" if (fill := gap_fill(gap)) else ""
+                ),
+                subset=["Gap"],
+            )
+            .map(
+                lambda status: (
+                    f"color: {TEXT}; font-weight: 600"
+                    if status.startswith("Mover")
+                    else f"color: {MUTED}"
+                ),
+                subset=["Status"],
+            )
+            .format({"Gap": "{:+.1f}%", "Price": "{:,.2f}"}, na_rep="—")
+            .hide(axis="index")
+        )
+        st.dataframe(
+            styled,
+            hide_index=True,
+            width="stretch",
+            on_select=pick_watched,
+            selection_mode="single-cell",
+            key=key,
+            column_config={
+                "Symbol": st.column_config.TextColumn(width=72),
+                "Name": st.column_config.TextColumn(width="medium"),
+                "Gap": st.column_config.Column(width=76),
+                "Price": st.column_config.Column(width=70),
+                "Time (ET)": st.column_config.TextColumn(width=70),
+                "Status": st.column_config.TextColumn(
+                    help="Movers have a write-up in the table above."
+                ),
+            },
+        )
+        if note := st.session_state.pop("watch_note", None):
+            st.caption(note)
+        elif any(symbol in movers for symbol in symbols):
+            st.caption("Click a mover to show its write-up above.")
+        if settings.watchlist != [quote["symbol"] for quote in entries]:
+            st.caption("You changed the watchlist after this scan. The next scan uses the new one.")
+    elif settings.watchlist:
+        st.caption(
+            "The next scan checks these stocks: "
+            + ", ".join(settings.watchlist)
+            + (". This scan ran before they were on your watchlist." if summary else ".")
+        )
+    else:
+        st.caption(
+            "Add stocks you always want checked. Every scan shows their premarket price, "
+            "and they count as movers, with a write-up, whenever they gap at least the "
+            "minimum, even if they are below your price or volume floor."
+        )
+
+
+def watchlist_editor(settings: Settings) -> None:
+    with st.form("watchlist_form", border=False):
+        chosen = st.multiselect(
+            "Stocks to always check",
+            settings.watchlist,
+            default=settings.watchlist,
+            accept_new_options=True,
+            max_selections=WATCHLIST_LIMIT,
+            placeholder="Type a ticker, then press Enter",
+        )
+        saved = st.form_submit_button("Save watchlist", type="primary", width="stretch")
+        st.caption(f"Up to {WATCHLIST_LIMIT} stocks or ETFs. Applies to the next scan.")
+    if not saved:
+        return
+    bad = []
+    for symbol in chosen:
+        try:
+            ticker(symbol)
+        except ValueError:
+            bad.append(symbol)
+    if bad:
+        st.error(f"Not a ticker symbol: {', '.join(bad)}. Use symbols like AAPL or BRK.B.")
+        return
+    try:
+        updated = Settings(**{**settings.model_dump(), "watchlist": chosen})
+        save_settings(updated)
+    except (ValidationError, ValueError):
+        st.error(f"Use at most {WATCHLIST_LIMIT} ticker symbols.")
+        return
+    except OSError:
+        st.error("The watchlist could not be saved. Check permissions for your app data folder.")
+        return
+    st.session_state.settings = updated
+    st.session_state.watchlist_flash = "Watchlist saved. The next scan checks these stocks."
+    st.rerun()
 
 
 def ago(value: str, now: datetime | None = None) -> str:
@@ -208,12 +383,22 @@ def scan_picker(scans: list[dict]) -> int:
         f" · {ago(scan['started_at'])}"
         for scan in scans
     }
+    # The labels say "12 min ago", so they change every minute, and Streamlit rebuilds a
+    # select box whose labels change, resetting it to the newest scan. Keep the chosen scan
+    # in current_scan_id and restore it on every run, so clicking a table cell later never
+    # jumps to another scan.
+    st.session_state.scan_picker = current if current in ids else ids[0]
+
+    def remember() -> None:
+        st.session_state.current_scan_id = st.session_state.scan_picker
+
     picker, _ = st.columns([2, 3])
     return picker.selectbox(
         "Showing scan",
         ids,
-        index=ids.index(current) if current in ids else 0,
         format_func=labels.get,
+        key="scan_picker",
+        on_change=remember,
         help="Pick a saved scan to view. Older scans are also listed on History.",
     )
 
@@ -265,7 +450,7 @@ def load_defaults() -> None:
 
 
 def screening_settings(settings: Settings) -> None:
-    """Edit the next scan's settings; saved on this computer when you press Save."""
+    """Edit the next scan's settings; saved when you press Save."""
     base = Settings() if st.session_state.get("ss_defaults") else settings
     with st.form("screening"):
         filters, research = st.columns(2, gap="medium")
@@ -533,7 +718,8 @@ def movers_table(rows: list[dict], previous: list[dict] | None = None, picked: i
         [
             {
                 "#": item["rank"],
-                "Symbol": item["quote"]["symbol"],
+                "Symbol": ("★ " if item["quote"].get("watchlist") else "")
+                + item["quote"]["symbol"],
                 **({"Change": change} if previous is not None else {}),
                 "Gap": item["quote"].get("gap_pct"),
                 "Price": item["quote"].get("premarket_price"),
@@ -648,13 +834,16 @@ def show_scan(scan_id: int, settings: Settings, previous_id: int | None = None) 
     research_notice(scan_id, summary, rows, settings)
 
     key = f"movers_{scan_id}"
-    # Clicking any cell picks its row. Clicking the same cell again clears Streamlit's
-    # selection, so the last picked row is remembered rather than jumping back to #1.
-    state = st.session_state.get(key)
-    cells = state.selection.cells if state is not None else []
-    if cells and cells[0][0] < len(rows):
-        st.session_state[f"picked_{scan_id}"] = cells[0][0]
-    picked = st.session_state.get(f"picked_{scan_id}", 0)
+
+    def pick_mover() -> None:
+        # Clicking any cell picks its row. Clicking the same cell again clears Streamlit's
+        # selection, so the last picked row is remembered rather than jumping back to #1.
+        # A callback acts only on a click, so a pick from the watchlist table also sticks.
+        cells = st.session_state[key].selection.cells
+        if cells and cells[0][0] < len(rows):
+            st.session_state[f"picked_{scan_id}"] = cells[0][0]
+
+    picked = min(st.session_state.get(f"picked_{scan_id}", 0), len(rows) - 1)
     previous = scan_candidates(previous_id) if previous_id else None
     job = runner.current()
     running = runner.busy() and job is not None and job.scan_id == scan_id
@@ -666,12 +855,12 @@ def show_scan(scan_id: int, settings: Settings, previous_id: int | None = None) 
             movers_table(rows, previous, picked),
             hide_index=True,
             width="stretch",
-            on_select="rerun",
+            on_select=pick_mover,
             selection_mode="single-cell",
             key=key,
             column_config={
                 "#": st.column_config.NumberColumn(width=36, help="Rank by size of gap"),
-                "Symbol": st.column_config.TextColumn(width=64),
+                "Symbol": st.column_config.TextColumn(width=72, help="★ on your watchlist"),
                 "Change": st.column_config.TextColumn(
                     width=66, help="Rank change since this morning's previous scan with movers"
                 ),
@@ -689,6 +878,8 @@ def show_scan(scan_id: int, settings: Settings, previous_id: int | None = None) 
                 strict=True,
             )
         )
+        if any(item["quote"].get("watchlist") for item in rows):
+            ramp += "<span>★ on your watchlist</span>"
         st.html(f"<div class='ms-ramp'>Gap: {ramp}</div>")
         st.caption(f"Showing {rows[picked]['quote']['symbol']}. Click any row to switch.")
     with detail:
@@ -780,14 +971,24 @@ def write_up(item: dict, missing_reason: str = "") -> None:
     )
 
 
+def place() -> str:
+    """Where the app keeps its data: this computer, or the server it is hosted on."""
+    return "this server" if hosted() else "this computer"
+
+
 def credential_input(account: str) -> None:
+    from_environment = environment_key(account) is not None
     try:
         stored = bool(saved_key(account))
     except CredentialError:
         stored = False
     in_session = account in st.session_state.get("session_keys", {})
     status = (
-        "A key is saved on this computer."
+        "A key is set for this session, replacing the server's key."
+        if from_environment and in_session
+        else f"A key is set in the server's settings ({ENVIRONMENT_NAMES[account]})."
+        if from_environment
+        else "A key is saved on this computer."
         if stored
         else "A key is set for this session only."
         if in_session
@@ -800,7 +1001,9 @@ def credential_input(account: str) -> None:
         key=f"key_{account}",
         placeholder="Paste a new key to replace it" if stored or in_session else "Paste your key",
     )
-    remember = st.checkbox("Remember securely on this computer", key=f"remember_{account}")
+    remember = secure_storage() and st.checkbox(
+        "Remember securely on this computer", key=f"remember_{account}"
+    )
     label = "Save on this computer" if remember else "Use for this session"
     if st.button(label, key=f"save_{account}"):
         if not supplied.strip():
@@ -814,7 +1017,12 @@ def credential_input(account: str) -> None:
                 st.warning("Secure storage is unavailable. The key is available for this session.")
                 return
         st.success("Key saved securely." if remember else "Key available for this session.")
-    if stored:
+    if not secure_storage() and not from_environment:
+        st.caption(
+            f"To keep a key on the server, set {ENVIRONMENT_NAMES[account]} in the "
+            "container's settings and restart it."
+        )
+    if stored and not from_environment:
         if st.button("Forget saved key", key=f"forget_{account}"):
             try:
                 forget_key(account)
@@ -832,6 +1040,12 @@ def cached_models(
     return available_models(Provider(provider), Settings(ollama_url=address), _key)
 
 
+OLLAMA_ADDRESS_HINT = (
+    "Use an Ollama address on this computer or your home network, such as "
+    "`http://127.0.0.1:11434` or `http://192.168.1.20:11434`"
+)
+
+
 def model_picker(provider: Provider, current: str, address: str, key: str | None) -> str:
     """A dropdown of the provider's models, or a text box when they cannot be listed."""
     fingerprint = hashlib.sha256(key.encode()).hexdigest()[:16] if key else ""
@@ -839,9 +1053,14 @@ def model_picker(provider: Provider, current: str, address: str, key: str | None
     try:
         options = cached_models(provider.value, address, fingerprint, key)
     except ValidationError:
-        options, problem = None, "Use a local Ollama address, such as http://127.0.0.1:11434"
+        options, problem = None, OLLAMA_ADDRESS_HINT
     except ModelListError as exc:
         options, problem = None, str(exc)
+        if hosted() and urlsplit(address).hostname in {"localhost", "127.0.0.1", "::1"}:
+            problem = (
+                "On a server, 127.0.0.1 is the server itself. Enter the address of the PC "
+                "that runs Ollama, such as `http://192.168.1.20:11434`, then save."
+            )
     if options == [] and provider == Provider.OLLAMA:
         problem = (
             "Ollama is running but has no models yet. Install one in a terminal, for "
@@ -877,8 +1096,13 @@ def model_picker(provider: Provider, current: str, address: str, key: str | None
 def connections(settings: Settings) -> None:
     page_intro(
         "Connections",
-        "Choose the model that writes up catalysts, and store API keys on this computer.",
-        "Write-ups run on Ollama, on this computer. Firecrawl searches the web when Yahoo "
+        f"Choose the model that writes up catalysts, and store API keys on {place()}.",
+        (
+            "Write-ups run on Ollama, on a PC on your home network. "
+            if hosted()
+            else "Write-ups run on Ollama, on this computer or another on your home network. "
+        )
+        + "Firecrawl searches the web when Yahoo "
         "Finance has no news. Claude and OpenAI keys can be stored now for when they are "
         "supported.",
     )
@@ -896,7 +1120,15 @@ def connections(settings: Settings) -> None:
     key = None
     if provider == Provider.OLLAMA:
         address = st.text_input("Ollama address", value=address)
-        st.caption("Ollama runs on this computer. Models are installed with Ollama itself.")
+        st.caption(
+            "The address of the PC on your home network that runs Ollama, such as "
+            "`http://192.168.1.20:11434`. Ollama there must accept network connections "
+            "(see docs/synology.md). Models are installed with Ollama itself."
+            if hosted()
+            else "The address of the computer running Ollama: `http://127.0.0.1:11434` for this "
+            "one, or another computer's address on your home network. Models are installed "
+            "with Ollama itself."
+        )
     else:
         credential_input(provider.value)
         key = st.session_state.get("session_keys", {}).get(provider.value)
@@ -915,6 +1147,8 @@ def connections(settings: Settings) -> None:
         news_search()
         return
     model = model_picker(provider, current, address, key)
+    if message := st.session_state.pop("connections_flash", None):
+        st.success(message, icon=":material/check:")
     if st.button("Save connection", type="primary"):
         try:
             updated = Settings(
@@ -927,9 +1161,11 @@ def connections(settings: Settings) -> None:
             )
             save_settings(updated)
             st.session_state.settings = updated
-            st.success("Connection settings saved.")
+            # Rerun so notes drawn from the old settings, above the button, are redrawn.
+            st.session_state.connections_flash = "Connection settings saved."
+            st.rerun()
         except (ValidationError, ValueError):
-            st.error("Check the model name and local Ollama address.")
+            st.error(f"Check the model name and Ollama address. {OLLAMA_ADDRESS_HINT}.")
         except OSError:
             st.error("Settings could not be saved. Check permissions for your app data folder.")
     news_search()
@@ -989,7 +1225,7 @@ def confirm_delete(kind: str, ids: list[int], counts: dict[str, int]) -> None:
 def history() -> None:
     page_intro(
         "History",
-        "Scans saved on this computer. Select one to open it, or select any to delete them.",
+        f"Scans saved on {place()}. Select one to open it, or select any to delete them.",
     )
     if message := st.session_state.pop("history_flash", None):
         st.success(message, icon=":material/check:")
@@ -1047,7 +1283,7 @@ def history() -> None:
             help="Select one scan to open it.",
         ):
             st.session_state.current_scan_id = chosen[0]
-            st.switch_page("pages/scan.py")
+            st.switch_page("views/scan.py")
         if delete.button(
             f"Delete {len(chosen)} selected" if chosen else "Delete selected",
             disabled=not chosen,
@@ -1113,9 +1349,9 @@ def settings() -> Settings:
 
 
 PAGES = (
-    ("pages/scan.py", "Scan", ":material/radar:"),
-    ("pages/connections.py", "Connections", ":material/key:"),
-    ("pages/history.py", "History", ":material/history:"),
+    ("views/scan.py", "Scan", ":material/radar:"),
+    ("views/connections.py", "Connections", ":material/key:"),
+    ("views/history.py", "History", ":material/history:"),
 )
 
 
@@ -1150,5 +1386,9 @@ def render() -> None:
             f"<div class='ms-model'>{html.escape(current.provider.value)}"
             f"<code>{html.escape(current.model)}</code></div>"
         )
-        st.caption("Runs on this computer. Use the launcher window to quit the app.")
+        st.caption(
+            "Runs on your server. Open it from any device on your home network."
+            if hosted()
+            else "Runs on this computer. Use the launcher window to quit the app."
+        )
     navigation.run()

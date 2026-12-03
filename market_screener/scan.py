@@ -49,6 +49,7 @@ class QuoteRow(BaseModel):
     yahoo_change_pct: float | None = None  # Yahoo's own figure, kept for cross-checking
     average_volume: int | None = None
     earnings_time: datetime | None = None
+    watchlist: bool = False  # on the watchlist when the scan ran
 
 
 class ScanResult(BaseModel):
@@ -66,6 +67,7 @@ class ScanResult(BaseModel):
     filters: dict[str, float] = {}  # the screening settings this scan used
     candidates: list[QuoteRow]
     rows: list[QuoteRow]
+    watchlist: list[QuoteRow] = []  # every watchlist stock, in watchlist order
 
 
 def fetch_yahoo_quotes(symbols: list[str]) -> list[dict]:
@@ -100,15 +102,19 @@ def previous_close(quote: dict, today) -> float | None:
     return _number(quote.get("regularMarketPreviousClose"))
 
 
-def classify(listing: Listing, quote: dict, now: datetime, freshness_minutes: int) -> QuoteRow:
+def classify(
+    listing: Listing, quote: dict, now: datetime, freshness_minutes: int, watched: bool = False
+) -> QuoteRow:
+    """Price, gap and freshness for one stock. Watchlist entries may also be ETFs."""
     today = now.astimezone(NEW_YORK).date()
     earnings = _timestamp(quote.get("earningsTimestamp"))
     volume = _number(quote.get("averageDailyVolume3Month"))
     row = QuoteRow(
         symbol=listing.symbol,
-        name=listing.name,
-        exchange=listing.exchange,
+        name=listing.name or quote.get("longName") or quote.get("shortName") or listing.symbol,
+        exchange=listing.exchange or quote.get("fullExchangeName") or "",
         status=Status.NO_PREMARKET,
+        watchlist=watched,
         quote_type=quote.get("quoteType"),
         market_state=quote.get("marketState"),
         previous_close=previous_close(quote, today),
@@ -118,7 +124,7 @@ def classify(listing: Listing, quote: dict, now: datetime, freshness_minutes: in
         if isinstance(quote.get("preMarketChangePercent"), int | float)
         else None,
     )
-    if row.quote_type != "EQUITY":
+    if row.quote_type != "EQUITY" and not (watched and row.quote_type == "ETF"):
         row.status = Status.NOT_STOCK
         return row
     price = _number(quote.get("preMarketPrice"))
@@ -139,14 +145,20 @@ def classify(listing: Listing, quote: dict, now: datetime, freshness_minutes: in
 
 
 def rank(rows: list[QuoteRow], settings: Settings) -> tuple[list[QuoteRow], dict[str, int]]:
-    """Fresh movers that pass the price and volume floors, largest moves first."""
+    """Fresh movers that pass the price and volume floors, largest moves first.
+
+    Watchlist stocks that gap at least the minimum always count, beyond the price and
+    volume floors and the cap on movers.
+    """
     filtered = Counter()
-    passing = []
+    passing, watched = [], []
     for row in rows:
         if row.status != Status.FRESH or row.gap_pct is None:
             continue
         if abs(row.gap_pct) < settings.minimum_gap:
             filtered["Below minimum gap"] += 1
+        elif row.watchlist:
+            watched.append(row)
         elif row.premarket_price < settings.minimum_price:
             filtered["Below minimum price"] += 1
         elif (row.average_volume or 0) < settings.minimum_average_volume:
@@ -156,7 +168,9 @@ def rank(rows: list[QuoteRow], settings: Settings) -> tuple[list[QuoteRow], dict
     passing.sort(key=lambda row: abs(row.gap_pct), reverse=True)
     if len(passing) > settings.maximum_candidates:
         filtered["Beyond maximum candidates"] = len(passing) - settings.maximum_candidates
-    return passing[: settings.maximum_candidates], dict(filtered)
+    movers = passing[: settings.maximum_candidates] + watched
+    movers.sort(key=lambda row: abs(row.gap_pct), reverse=True)
+    return movers, dict(filtered)
 
 
 def run_scan(
@@ -171,6 +185,14 @@ def run_scan(
         raise ValueError("The stock list is empty")
     started = datetime.now(UTC)
     clock_start = time.monotonic()
+    # Watchlist stocks are always fetched, even ETFs or stocks outside the symbol files.
+    watched = set(settings.watchlist)
+    known = {item.symbol for item in listings}
+    listings = listings + [
+        Listing(symbol=symbol, name="", exchange="")
+        for symbol in settings.watchlist
+        if symbol not in known
+    ]
     batches = [listings[i : i + batch_size] for i in range(0, len(listings), batch_size)]
     quotes: dict[str, dict] = {}
     failed: set[str] = set()
@@ -204,7 +226,18 @@ def run_scan(
         elif listing.symbol not in quotes:
             rows.append(QuoteRow(**listing.model_dump(), status=Status.NO_QUOTE))
         else:
-            rows.append(classify(listing, quotes[listing.symbol], now, settings.freshness_minutes))
+            rows.append(
+                classify(
+                    listing,
+                    quotes[listing.symbol],
+                    now,
+                    settings.freshness_minutes,
+                    listing.symbol in watched,
+                )
+            )
+    for row in rows:
+        row.watchlist = row.symbol in watched
+        row.name = row.name or row.symbol
     candidates, filtered = rank(rows, settings)
     return ScanResult(
         started_at=started,
@@ -229,4 +262,5 @@ def run_scan(
         ),
         candidates=candidates,
         rows=rows,
+        watchlist=[row for symbol in settings.watchlist for row in rows if row.symbol == symbol],
     )

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
+import re
 from enum import StrEnum
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -23,6 +25,45 @@ DEFAULT_MODELS = {
 }
 
 
+TAILSCALE = ipaddress.ip_network("100.64.0.0/10")  # also carrier-grade NAT
+HOME_NETWORK_SUFFIXES = (".local", ".lan", ".home", ".home.arpa", ".internal")
+
+
+def home_network_host(host: str | None) -> bool:
+    """This computer or one on the home network; never the internet or cloud metadata.
+
+    Write-up prompts go to Ollama, so it must not be reachable at a public address. Link-local
+    addresses (169.254.x.x) are excluded because cloud metadata services live there.
+    """
+    if not host:
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        name = host.lower().rstrip(".")
+        return name == "localhost" or "." not in name or name.endswith(HOME_NETWORK_SUFFIXES)
+    if address.is_unspecified or address.is_link_local:
+        return False
+    return address.is_loopback or address.is_private or address in TAILSCALE
+
+
+WATCHLIST_LIMIT = 30
+TICKER = re.compile(r"[A-Z][A-Z0-9]{0,9}(-[A-Z0-9]{1,3})?")
+
+
+def ticker(text: str) -> str:
+    """'brk.b' or '$aapl' -> 'BRK-B' / 'AAPL' (Yahoo Finance spelling), else ValueError."""
+    symbol = text.strip().lstrip("$").upper().replace(".", "-")
+    if not TICKER.fullmatch(symbol):
+        raise ValueError(f"{text.strip()!r} is not a ticker symbol")
+    return symbol
+
+
+def hosted() -> bool:
+    """Whether the app runs on a server, such as a NAS container, rather than a desktop."""
+    return os.environ.get("MARKET_SCREENER_HOSTED") == "1"
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid", validate_assignment=True)
 
@@ -37,21 +78,33 @@ class Settings(BaseModel):
     write_ups: bool = True  # research the movers after each scan
     freshness_minutes: int = Field(default=5, ge=1, le=60)
     news_lookback_hours: int = Field(default=24, ge=1, le=168)
+    # Always checked in every scan; they count as movers whenever they gap enough.
+    watchlist: list[str] = Field(default_factory=list, max_length=WATCHLIST_LIMIT)
+
+    @field_validator("watchlist", mode="before")
+    @classmethod
+    def normalize_watchlist(cls, value):
+        if not isinstance(value, list):
+            return value
+        return list(dict.fromkeys(ticker(str(item)) for item in value))
 
     @field_validator("ollama_url")
     @classmethod
-    def require_local_ollama(cls, value: str) -> str:
+    def require_home_network_ollama(cls, value: str) -> str:
         url = urlsplit(value)
         if (
             url.scheme != "http"
-            or url.hostname not in {"localhost", "127.0.0.1", "::1"}
+            or not home_network_host(url.hostname)
             or url.username is not None
             or url.password is not None
             or url.path not in {"", "/"}
             or url.query
             or url.fragment
         ):
-            raise ValueError("Use a local Ollama address, such as http://127.0.0.1:11434")
+            raise ValueError(
+                "Use an Ollama address on this computer or your home network, "
+                "such as http://127.0.0.1:11434"
+            )
         _ = url.port  # Reject malformed port numbers, too.
         return value.rstrip("/")
 

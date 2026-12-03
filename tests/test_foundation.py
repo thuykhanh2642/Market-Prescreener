@@ -100,7 +100,7 @@ def test_dashboard_empty_and_settings_navigation(tmp_path, monkeypatch):
     app = AppTest.from_file(script).run()
     assert not app.exception
     assert any("No scans yet" in item.value for item in app.subheader)
-    app.switch_page("pages/connections.py").run()
+    app.switch_page("views/connections.py").run()
     assert not app.exception
     app.selectbox[0].set_value("Claude API").run()
     assert not app.exception

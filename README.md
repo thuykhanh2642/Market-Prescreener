@@ -59,6 +59,16 @@ Builds go into a new timestamped directory under `dist/`. Build on Windows for W
 
 Recipients extract the ZIP and double-click the app. Python is included. An internet connection is required for market data and cloud APIs. Ollama and models are separate, optional installations. A public macOS release still needs target-platform testing and signing/notarization; an unsigned build is a development artifact.
 
+## Run it on a NAS
+
+The app can also run in Docker on an always-on server such as a Synology NAS, scanning on a
+weekday schedule while write-ups run on Ollama on your PC. See
+[docs/synology.md](docs/synology.md).
+
+```sh
+docker compose up -d --build   # web app on port 8501, plus scheduled scans
+```
+
 ## Data and credentials
 
 No installer is required. Settings and history are stored per user, outside the app bundle, so replacing a bundle preserves them:
@@ -66,7 +76,7 @@ No installer is required. Settings and history are stored per user, outside the 
 - Windows: `%LOCALAPPDATA%\MarketScreener`
 - macOS: `~/Library/Application Support/MarketScreener`
 
-For isolated testing, set `MARKET_SCREENER_DATA_DIR` to a dedicated directory. API keys are session-only by default. **Remember securely** uses Windows Credential Locker or macOS Keychain; keys never enter settings JSON or diagnostic history. No plaintext-storage fallback is used. Saving keys does not send requests or validate paid-provider access.
+For isolated testing, set `MARKET_SCREENER_DATA_DIR` to a dedicated directory. API keys are session-only by default. **Remember securely** uses Windows Credential Locker or macOS Keychain; keys never enter settings JSON or diagnostic history. No plaintext-storage fallback is used. In a container there is no credential store, so keys come from environment variables such as `MARKET_SCREENER_FIRECRAWL_KEY` (see docs/synology.md). Saving keys does not send requests or validate paid-provider access.
 
 ## Market-data diagnostic limitations
 
