@@ -224,3 +224,6 @@ __marimo__/
 
 # Keep the portable build recipe; generated PyInstaller specs stay ignored.
 !packaging/market_screener.spec
+
+# Docker compose data folder (docs/synology.md)
+/data/

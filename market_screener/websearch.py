@@ -57,10 +57,13 @@ class SearchError(Exception):
         self.status = status
 
 
-def company_query(symbol: str, name: str) -> str:
+def company_name(symbol: str, name: str) -> str:
     """'Glass House Brands Inc. Subordinate Voting Shares' -> 'Glass House Brands Inc.'"""
-    clean = NAME_NOISE.sub("", name).strip(" ,-") or symbol
-    return f'"{clean}" {symbol} stock'
+    return NAME_NOISE.sub("", name).strip(" ,-") or symbol
+
+
+def company_query(symbol: str, name: str) -> str:
+    return f'"{company_name(symbol, name)}" {symbol} stock'
 
 
 def time_filter(lookback_hours: int) -> str:

@@ -9,7 +9,7 @@ datas += copy_metadata("streamlit")
 datas += copy_metadata("keyring", recursive=True)
 datas += [(str(root / "market_screener" / "app.py"), "market_screener")]
 # st.navigation runs each page as a script file next to app.py.
-datas += [(str(root / "market_screener" / "pages"), "market_screener/pages")]
+datas += [(str(root / "market_screener" / "views"), "market_screener/views")]
 hiddenimports = collect_submodules("market_screener")
 # Streamlit imports some modules only at runtime (e.g. magic_funcs, injected into every
 # page script), which PyInstaller's static analysis cannot see.

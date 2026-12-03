@@ -1,0 +1,28 @@
+# Market Screener on a Synology NAS (Container Manager > Project). See docs/synology.md.
+# Settings below come from a .env file next to this one; copy .env.example to start.
+name: market-screener
+
+x-app: &app
+  build: .
+  image: market-screener:latest
+  restart: unless-stopped
+  # The NAS user that owns the data folder, so the app can write to it.
+  user: "${PUID:-1026}:${PGID:-100}"
+  volumes:
+    - ./data:/data
+  environment:
+    MARKET_SCREENER_FIRECRAWL_KEY: ${FIRECRAWL_KEY:-}
+
+services:
+  web:
+    <<: *app
+    ports:
+      - "${PORT:-8501}:8501"
+
+  scheduler:
+    <<: *app
+    command: ["--schedule", "${SCAN_TIMES:-07:30,08:30,09:15}"]
+    depends_on:
+      - web
+    healthcheck:
+      disable: true

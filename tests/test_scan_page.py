@@ -184,3 +184,25 @@ def test_not_researched_reason_explains_the_cause():
     assert "Research remaining" in not_researched_reason("stopped", False)
     assert "Research remaining" in not_researched_reason(None, False)  # older scans
     assert "Being written up now" in not_researched_reason("running", True)
+
+
+def test_picked_scan_stays_when_the_minutes_ago_labels_change(app, tmp_path, monkeypatch):
+    from datetime import timedelta
+
+    older = scan_result(row("OLD", 9.0))
+    newer = scan_result(row("NEW", 7.0)).model_copy(
+        update={"started_at": older.started_at + timedelta(hours=3)}
+    )
+    older_id, newer_id = save_scan(older, tmp_path), save_scan(newer, tmp_path)
+    monkeypatch.setattr(runner, "_job", None)  # no finished scan from an earlier test to show
+    app.run()
+    picker = next(box for box in app.selectbox if box.label == "Showing scan")
+    assert picker.value == newer_id
+    picker.set_value(older_id).run()
+    # A minute later every label reads differently, and Streamlit rebuilds the box. Any
+    # rerun, such as clicking a cell in the movers table, must keep the picked scan.
+    monkeypatch.setattr("market_screener.ui.ago", lambda value, now=None: "1 min later")
+    app.run()
+    assert not app.exception
+    assert next(box for box in app.selectbox if box.label == "Showing scan").value == older_id
+    assert any(item.value.startswith("Showing OLD.") for item in app.caption)

@@ -115,6 +115,10 @@ button:disabled, button:disabled p, button:disabled span {{ color: {MUTED} !impo
   margin-right: 7px; vertical-align: -1px; }}
 .ms-key.ms-none {{ border: 1px solid #5A6370; background: {GROUND}; }}
 .ms-filters {{ margin-top: 10px; font-size: 13px; color: {MUTED}; }}
+.ms-gap {{ height: 18px; }}
+/* The short watchlist table needs no search or download toolbar, which would cover
+   the Edit watchlist button above it. */
+[class*="st-key-watch_"] [data-testid="stElementToolbar"] {{ display: none; }}
 .ms-ramp {{ display: flex; gap: 14px; font-size: 13px; color: {MUTED}; flex-wrap: wrap; }}
 .ms-writeup h3 {{ margin: 0 0 4px; padding: 0; font-size: 21px; font-weight: 700;
   color: {TEXT}; }}

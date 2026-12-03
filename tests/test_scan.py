@@ -5,7 +5,14 @@ import pytest
 from market_screener.diagnostics import NEW_YORK
 from market_screener.scan import Status, classify, previous_close, rank, run_scan
 from market_screener.settings import Settings
-from market_screener.universe import Listing, load_universe, parse_listings, yahoo_symbol
+from market_screener.universe import (
+    Listing,
+    cached_listings,
+    load_funds,
+    load_universe,
+    parse_listings,
+    yahoo_symbol,
+)
 
 NASDAQ = """\
 Symbol|Security Name|Market Category|Test Issue|Financial Status|Round Lot Size|ETF|NextShares
@@ -84,7 +91,12 @@ def test_universe_downloads_once_per_day(tmp_path):
     assert len(calls) == 2 and first == second and len(first) > 1000
     load_universe(tmp_path, download, today="2026-12-03")
     assert len(calls) == 4
-    assert [path.name for path in (tmp_path / "universe").iterdir()] == ["2026-12-03.json"]
+    names = sorted(path.name for path in (tmp_path / "universe").iterdir())
+    assert names == ["2026-12-03.json", "funds-2026-12-03.json"]
+    # ETFs are kept apart so a watchlist can find them by name; reading never downloads.
+    assert load_funds(tmp_path) == {"QQQ": "Invesco QQQ Trust, Series 1"}
+    assert cached_listings(tmp_path) == load_universe(tmp_path, download, today="2026-12-03")
+    assert len(calls) == 4 and cached_listings(tmp_path / "empty") == []
 
 
 def test_universe_rejects_incomplete_directory(tmp_path):

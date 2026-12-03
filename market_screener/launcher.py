@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
+import os
 import socket
 import subprocess
 import sys
@@ -25,10 +27,11 @@ def app_script() -> Path:
     return Path(__file__).with_name("app.py")
 
 
-def serve(port: int) -> None:
+def serve(port: int, address: str = "127.0.0.1") -> None:
     from streamlit.web import cli
 
-    # Keep Streamlit's CORS and XSRF protections enabled. No public interfaces.
+    # Keep Streamlit's CORS and XSRF protections enabled. Only a server, such as a NAS
+    # container, listens beyond this computer, and only when started with --address.
     sys.argv = [
         "streamlit",
         "run",
@@ -36,7 +39,7 @@ def serve(port: int) -> None:
         # Streamlit enables development mode when it is not under site-packages, as in a
         # PyInstaller bundle, and development mode rejects --server.port. Force it off.
         "--global.developmentMode=false",
-        "--server.address=127.0.0.1",
+        f"--server.address={address}",
         f"--server.port={port}",
         "--server.headless=true",
         "--server.fileWatcherType=none",
@@ -176,6 +179,13 @@ def scan_command(
             f"  {row.symbol:<7} {row.gap_pct:+7.2f}%  ${row.premarket_price:<9.2f} "
             f"{age:4.1f} min old  {row.name[:50]}"
         )
+    if result.watchlist:
+        movers = {row.symbol for row in result.candidates}
+        print("Watchlist:")
+        for row in result.watchlist:
+            gap = f"{row.gap_pct:+7.2f}%" if row.gap_pct is not None else "      —"
+            mover = "  mover" if row.symbol in movers else ""
+            print(f"  {row.symbol:<7} {gap}  {row.status.value}{mover}")
     print(f"Saved: {path} (history scan #{scan_id})")
     if result.failed_batches == result.batches:
         return 1
@@ -183,6 +193,25 @@ def scan_command(
         return research_command(result, scan_id, model)
     if research:
         print("No candidates to research.")
+    return 0
+
+
+def schedule_command(text: str, batch_size: int, workers: int, parser) -> int:
+    """Scan at set times on weekdays until stopped, with write-ups if they are on."""
+    from market_screener.scheduler import parse_times, run_schedule
+    from market_screener.settings import load_settings
+
+    try:
+        times = parse_times(text)
+    except ValueError as exc:
+        parser.error(str(exc))
+    print("Scheduled scans, weekdays at " + ", ".join(f"{t:%H:%M}" for t in times) + " ET")
+
+    def scan() -> int:
+        # Read settings each time, so changes made in the app apply to the next scan.
+        return scan_command(batch_size, workers, None, research=load_settings().write_ups)
+
+    run_schedule(times, scan)
     return 0
 
 
@@ -294,6 +323,16 @@ def main() -> int:
     parser.add_argument("--serve", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--port", type=int, default=8501)
     parser.add_argument(
+        "--address",
+        default=os.environ.get("MARKET_SCREENER_ADDRESS", "127.0.0.1"),
+        help="With --headless: address to listen on (0.0.0.0 in a container)",
+    )
+    parser.add_argument(
+        "--schedule",
+        metavar="TIMES",
+        help="Scan on weekdays at these New York times, such as 07:30,08:30,09:15",
+    )
+    parser.add_argument(
         "--scan", action="store_true", help="Scan the whole universe once and save JSON"
     )
     parser.add_argument("--batch-size", type=int, default=150, help="Symbols per quote request")
@@ -306,6 +345,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.self_test:
         return self_test()
+    if args.schedule:
+        return schedule_command(args.schedule, args.batch_size, args.workers, parser)
     if args.scan:
         if not 1 <= args.batch_size <= 500 or not 1 <= args.workers <= 16:
             parser.error("Use a batch size of 1-500 and 1-16 workers")
@@ -314,7 +355,11 @@ def main() -> int:
         parser.error("--analyze and --model need --scan")
     if not 1 <= args.port <= 65535:
         parser.error("Port must be between 1 and 65535")
+    try:
+        ipaddress.ip_address(args.address)
+    except ValueError:
+        parser.error("Address must be an IP address, such as 127.0.0.1 or 0.0.0.0")
     if args.headless or args.serve:
-        serve(args.port)
+        serve(args.port, args.address if args.headless else "127.0.0.1")
         return 0
     return desktop()

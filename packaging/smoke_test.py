@@ -64,13 +64,17 @@ def main() -> None:
                 page.get_by_role("option", name="Claude API (coming soon)", exact=True).click()
                 page.get_by_label("Claude API key", exact=True).wait_for()
                 page.screenshot(path=str(folder / "connections.png"), full_page=True)
+                # Opening or refreshing a page by its address must work, not only clicks.
+                page.goto(f"{url}/history")
+                page.get_by_role("heading", name="History", exact=True).wait_for()
+                assert not page.locator('[data-testid="stException"]').count()
                 page.set_viewport_size({"width": 760, "height": 1000})
                 page.screenshot(path=str(folder / "narrow.png"), full_page=True)
                 assert not page.locator('[data-testid="stException"]').count()
                 browser.close()
             print(
                 "PASS: isolated startup, health, dark theme, scan page, "
-                "provider selection, narrow view"
+                "provider selection, direct page address, narrow view"
             )
         finally:
             if process.poll() is None:
