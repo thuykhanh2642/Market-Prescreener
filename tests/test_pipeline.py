@@ -3,9 +3,10 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from market_screener import pipeline
 from market_screener.analysis import Analysis, Outcome
 from market_screener.evidence import EvidenceSet
-from market_screener.pipeline import move_for, provider_for, research_candidates
+from market_screener.pipeline import move_for, provider_for, research_candidates, reusable
 from market_screener.scan import QuoteRow, ScanResult, Status
 from market_screener.settings import Provider, Settings
 from market_screener.storage import save_research, save_scan, scan_candidates
@@ -63,7 +64,7 @@ class FakeProvider:
 def news(symbol, count):
     if symbol == "NONEWS":
         return []
-    published = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+    published = (NOW - timedelta(hours=1)).isoformat()
     return [
         {
             "content": {
@@ -120,3 +121,78 @@ def test_provider_choice():
     assert provider_for(Settings(model="qwen3.5:9b")).model == "qwen3.5:9b"
     with pytest.raises(ValueError, match="Ollama only"):
         provider_for(Settings(provider=Provider.ANTHROPIC, model="claude-sonnet-5-5"))
+
+
+def test_without_a_model_the_news_is_still_saved(tmp_path):
+    result = scan_result(row("BIG", -20.0), row("NONEWS", 12.0))
+    scan_id = save_scan(result, tmp_path)
+    assert research_candidates(scan_id, result, Settings(), None, tmp_path, news=news) == []
+    saved = scan_candidates(scan_id, tmp_path)
+    assert [item["analysis"] for item in saved] == [None, None]
+    assert saved[0]["evidence"]["items"][0]["url"] == "https://news.example/BIG"
+    assert saved[0]["evidence"]["as_of"] == row("BIG", 1).premarket_time.isoformat().replace(
+        "+00:00", "Z"
+    )
+    assert saved[1]["evidence"]["web_search"] == "not set up"
+
+
+def test_a_later_write_up_uses_the_news_saved_at_scan_time(tmp_path, monkeypatch):
+    result = scan_result(row("BIG", -20.0))
+    scan_id = save_scan(result, tmp_path)
+    research_candidates(scan_id, result, Settings(), None, tmp_path, news=news)
+    saved = {"BIG": EvidenceSet.model_validate(scan_candidates(scan_id, tmp_path)[0]["evidence"])}
+
+    def no_fetching(symbol, count):
+        raise AssertionError("saved news must not be fetched again")
+
+    monkeypatch.setattr(pipeline, "utcnow", lambda: NOW + timedelta(days=2))
+    analyses = research_candidates(
+        scan_id, result, Settings(), FakeProvider(), tmp_path, news=no_fetching, saved=saved
+    )
+    assert analyses[0].outcome == Outcome.DOCUMENTED_EVENT
+    assert analyses[0].citations[0].url == "https://news.example/BIG"
+
+
+def test_news_fetched_late_keeps_only_what_was_published_by_the_scan(tmp_path, monkeypatch):
+    def morning_and_after(symbol, count):
+        stories = [("before the scan", -1), ("after the move", 2)]
+        return [
+            {
+                "content": {
+                    "contentType": "STORY",
+                    "title": f"{symbol} {title}",
+                    "pubDate": (NOW + timedelta(hours=hours)).isoformat(),
+                    "canonicalUrl": {"url": f"https://news.example/{hours}"},
+                }
+            }
+            for title, hours in stories
+        ]
+
+    result = scan_result(row("BIG", -20.0))
+    scan_id = save_scan(result, tmp_path)
+    monkeypatch.setattr(pipeline, "utcnow", lambda: NOW + timedelta(hours=5))
+    research_candidates(scan_id, result, Settings(), None, tmp_path, news=morning_and_after)
+    evidence = EvidenceSet.model_validate(scan_candidates(scan_id, tmp_path)[0]["evidence"])
+    assert [item.title for item in evidence.items] == ["BIG before the scan"]
+    assert evidence.late
+
+
+def test_late_news_with_no_items_is_incomplete_not_no_catalyst(tmp_path, monkeypatch):
+    result = scan_result(row("NONEWS", 12.0))
+    scan_id = save_scan(result, tmp_path)
+    monkeypatch.setattr(pipeline, "utcnow", lambda: NOW + timedelta(hours=3))
+    analyses = research_candidates(scan_id, result, Settings(), FakeProvider(), tmp_path, news=news)
+    assert analyses[0].outcome == Outcome.INCOMPLETE
+    assert "over an hour after the scan" in analyses[0].problem
+
+
+def test_reusable_saved_news():
+    def evidence(**fields):
+        return EvidenceSet(symbol="BIG", retrieved_at=NOW, **fields)
+
+    item = {"id": "E1", "title": "t", "url": "https://news.example/x"}
+    assert not reusable(None)
+    assert not reusable(evidence(complete=False))
+    assert reusable(evidence(complete=True, items=[item]))
+    assert reusable(evidence(complete=True, web_search="not set up"))
+    assert not reusable(evidence(complete=True, web_search="rate limited"))

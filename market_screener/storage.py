@@ -95,6 +95,19 @@ def save_research(
         raise ValueError(f"No candidate {analysis.symbol} in scan {scan_id}")
 
 
+def save_evidence(
+    scan_id: int, symbol: str, evidence: EvidenceSet, directory: Path | None = None
+) -> None:
+    """Attach one candidate's news as soon as it is gathered, before any write-up."""
+    with _db(directory) as connection, connection:
+        updated = connection.execute(
+            "UPDATE candidates SET evidence = ? WHERE scan_id = ? AND symbol = ?",
+            (evidence.model_dump_json(), scan_id, symbol),
+        ).rowcount
+    if updated != 1:
+        raise ValueError(f"No candidate {symbol} in scan {scan_id}")
+
+
 def scan_candidates(scan_id: int, directory: Path | None = None) -> list[dict]:
     with _db(directory) as connection:
         rows = connection.execute(

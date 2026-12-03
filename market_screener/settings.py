@@ -26,7 +26,7 @@ DEFAULT_MODELS = {
 
 
 TAILSCALE = ipaddress.ip_network("100.64.0.0/10")  # also carrier-grade NAT
-HOME_NETWORK_SUFFIXES = (".local", ".lan", ".home", ".home.arpa", ".internal")
+HOME_NETWORK_SUFFIXES = (".local", ".lan", ".home", ".home.arpa", ".internal", ".ts.net")
 
 
 def home_network_host(host: str | None) -> bool:

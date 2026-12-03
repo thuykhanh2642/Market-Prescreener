@@ -2,7 +2,8 @@
 
 The NAS runs the app all the time and scans on a schedule. Write-ups still run on Ollama
 on your PC, which the NAS reaches over your home network. When the PC is off, scans still
-happen; open the scan later and choose **Research remaining** to add the write-ups.
+happen and save that morning's prices and news; open the scan later and choose **Research
+remaining** to write up the saved news.
 
 You need a Synology model that can install **Container Manager** from Package Center. That
 covers most "+" models (DS220+, DS920+, DS923+ and so on), not the "j" models.
@@ -19,14 +20,13 @@ Ollama only accepts connections from the PC itself until you change it.
 
    Then quit Ollama from the system tray and start it again.
 
-2. Allow it through Windows Firewall, for your home network only. In PowerShell **as
+2. Allow it through Windows Firewall, only from your home network and Tailscale
+   (100.64.0.0/10, used when the NAS is somewhere else). In PowerShell **as
    administrator**:
 
    ```powershell
-   New-NetFirewallRule -DisplayName "Ollama (home network)" -Direction Inbound -Protocol TCP -LocalPort 11434 -Profile Private -RemoteAddress LocalSubnet -Action Allow
+   New-NetFirewallRule -DisplayName "Ollama (home network and Tailscale)" -Direction Inbound -Protocol TCP -LocalPort 11434 -RemoteAddress LocalSubnet,100.64.0.0/10 -Action Allow
    ```
-
-   Your network must be set to **Private** in Windows Settings > Network & internet.
 
 3. Find the PC's address with `ipconfig` (the IPv4 address, such as `192.168.1.20`). In your
    router, reserve that address for the PC so it does not change.
@@ -83,10 +83,36 @@ Replace the files in the project folder with the new version (keep `data` and `.
 then in Container Manager stop the project, choose **Build**, and start it again. History
 and settings stay in `data`.
 
-## Using it away from home
+## Use it on your phone, from anywhere
 
-The app has no login. Do not forward port 8501 on your router. To use it away from home,
-connect to your home network first, with Synology's VPN Server package or Tailscale.
+The app has no login, so never forward port 8501 on a router. Use Tailscale instead: a
+free private network between your own devices, where nothing is open to the internet.
+
+1. **NAS owner:** install **Tailscale** from Package Center and sign in.
+2. **NAS owner:** in the Tailscale admin console, open **Machines**, choose the NAS,
+   **Share**, and invite your Tailscale account. Only that one device is shared.
+3. **You:** install the Tailscale app on your phone, sign in, and accept the share.
+4. **You:** open `http://<nas-name>:8501` on the phone (the NAS's name or 100.x address
+   from the Tailscale app). In the browser's menu, choose **Add to Home Screen** so it
+   opens like an app.
+
+On a phone the tables keep the columns that fit (symbol, gap, price, status); tap a mover
+to read its write-up below the table.
+
+### When the NAS is not in your home
+
+The NAS then reaches Ollama on your PC through Tailscale too:
+
+1. Install Tailscale on your PC and sign in with your account.
+2. In the Tailscale admin console, share **your PC** with the NAS owner's account, and
+   have them accept it. (Sharing works one way, so each side shares its own device.)
+3. In the app, set **Ollama address** in Connections to your PC's Tailscale address, such
+   as `http://100.101.1.2:11434`. Step 1 of this guide already allows Tailscale addresses
+   through the firewall.
+
+Write-ups run whenever your PC is on and connected to Tailscale. When it is off, scans
+still run and save prices and that morning's news; open the scan later and choose
+**Research remaining**.
 
 ## If something goes wrong
 

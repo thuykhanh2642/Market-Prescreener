@@ -81,16 +81,23 @@ def research_command(result, scan_id: int, model: str | None) -> int:
 
     from market_screener.pipeline import check_model, research_candidates, web_searcher
     from market_screener.settings import load_settings
+    from market_screener.sources import label, support_note
 
     settings = load_settings()
     provider, problem = check_model(settings, model)
+    search = web_searcher(settings)
     if provider is None:
         print(f"Write-ups skipped: {problem}")
         if "not installed" in problem:
             print("Use --model NAME, or set the model in Connections.")
+        # Save the morning's news anyway, so a later write-up uses what was known then.
+        research_candidates(scan_id, result, settings, None, search=search)
+        print(
+            f"News saved for {len(result.candidates)} movers. "
+            "Choose Research remaining on this scan to write them up."
+        )
         return 1
 
-    search = web_searcher(settings)
     total = len(result.candidates)
     print(f"\nResearching {total} candidates with {provider.model}")
     if search:
@@ -117,8 +124,20 @@ def research_command(result, scan_id: int, model: str | None) -> int:
             print(f"    {analysis.summary}")
         if analysis.uncertainty:
             print(f"    Uncertainty: {analysis.uncertainty}")
-        for citation in analysis.citations:
-            print(f"    {citation.id}: {citation.url}")
+        items = {item.id: item.model_dump() for item in evidence.items}
+        tags = [label(items.get(c.id, c.model_dump())) for c in analysis.citations]
+        for citation, tag in zip(analysis.citations, tags, strict=True):
+            flags = "".join(
+                f", {name}"
+                for name, on in (
+                    ("unconfirmed wording", tag.unconfirmed),
+                    ("price-move headline", tag.move_story),
+                )
+                if on
+            )
+            print(f"    {citation.id}: {citation.url}  [{tag.kind.value}{flags}]")
+        if note := support_note(tags):
+            print(f"    Note: {note}")
         if analysis.problem:
             print(f"    ({analysis.problem})")
 

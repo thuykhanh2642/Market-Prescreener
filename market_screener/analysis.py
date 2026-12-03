@@ -190,6 +190,12 @@ def analyze(move: Move, evidence: EvidenceSet, provider: Provider) -> Analysis:
 
     if not evidence.items:
         search = evidence.web_search
+        if evidence.late:
+            return result(
+                Outcome.INCOMPLETE,
+                "No news found, but it was fetched over an hour after the scan; "
+                "that morning's news may no longer be listed",
+            )
         if search in {status.value for status in SEARCH_FAILURES}:
             return result(Outcome.INCOMPLETE, f"No Yahoo news, and web search {search}")
         if not evidence.complete:

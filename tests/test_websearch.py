@@ -1,9 +1,10 @@
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import httpx
 import pytest
 
+from market_screener import pipeline
 from market_screener.analysis import Outcome, analyze, build_prompt
 from market_screener.evidence import EvidenceSet, add_web_results
 from market_screener.pipeline import research_candidates
@@ -180,3 +181,16 @@ def test_zero_credit_cap_turns_web_search_off(tmp_path):
     result = analyze(MOVE, evidence, FakeProvider(answer()))
     assert result.outcome == Outcome.NO_CATALYST  # a setting, not a failure
     assert "web search is off" in result.problem
+
+
+def test_web_search_is_skipped_long_after_the_scan(tmp_path, monkeypatch):
+    # Firecrawl searches back from now, so hours later it would mix in news about the move.
+    result = scan_result(row("NONEWS", 12.0))
+    scan_id = save_scan(result, tmp_path)
+    search, post = searcher(tmp_path / "cache", ok())
+    monkeypatch.setattr(pipeline, "utcnow", lambda: NOW + timedelta(hours=2))
+    analyses = research_candidates(
+        scan_id, result, Settings(), FakeProvider(answer()), tmp_path, news=news, search=search
+    )
+    assert post.bodies == []
+    assert analyses[0].outcome == Outcome.INCOMPLETE

@@ -26,6 +26,7 @@ from market_screener.credentials import (
 from market_screener.diagnostics import (
     NEW_YORK,
 )
+from market_screener.evidence import EvidenceSet
 from market_screener.models import ModelListError, available_models
 from market_screener.settings import (
     DEFAULT_MODELS,
@@ -38,6 +39,7 @@ from market_screener.settings import (
     save_settings,
     ticker,
 )
+from market_screener.sources import SourceKind, label, support_note
 from market_screener.storage import (
     delete_all_history,
     delete_data_checks,
@@ -61,6 +63,18 @@ from market_screener.theme import (
 )
 from market_screener.universe import cached_listings, load_funds
 from market_screener.websearch import company_name
+
+
+def phone() -> bool:
+    """Whether the browser is a phone, from its User-Agent ("Mobile" on iPhone and Android).
+
+    Streamlit cannot report the screen width, so tables use this to keep the columns
+    that matter within a phone's width instead of hiding them behind a sideways scroll.
+    """
+    try:
+        return "Mobi" in (st.context.headers.get("User-Agent") or "")
+    except Exception:  # no browser, such as in tests
+        return False
 
 
 def page_intro(title: str, purpose: str, notice: str | None = None) -> None:
@@ -326,6 +340,7 @@ def watchlist_section(scan_id: int | None, settings: Settings) -> None:
         hide_index=True,
         width="stretch",
         on_select=pick_watched,
+        column_order=["Symbol", "Gap", "Price", "Status"] if phone() else None,
         selection_mode="single-cell",
         key=key,
         column_config={
@@ -963,11 +978,18 @@ def show_scan(scan_id: int, settings: Settings, previous_id: int | None = None) 
     table, detail = st.columns([5, 3], gap="large")
     with table:
         st.html(f"<div class='ms-label'>Movers <span>{len(rows)}</span></div>")
+        styled = movers_table(rows, previous, picked)
         st.dataframe(
-            movers_table(rows, previous, picked),
+            styled,
             hide_index=True,
             width="stretch",
             on_select=pick_mover,
+            # On a phone the research verdict shows in the write-up card underneath.
+            column_order=[
+                name for name in styled.data.columns if name not in ("Time (ET)", "Research")
+            ]
+            if phone()
+            else None,
             selection_mode="single-cell",
             key=key,
             column_config={
@@ -1007,7 +1029,31 @@ WEB_SEARCH_WORDS = {
     "not set up": "no web search (no Firecrawl key)",
     "skipped: credit cap reached": "web search skipped: this scan's credit cap was used up",
     "off": "web search off (Firecrawl credits per scan is 0)",
+    "skipped: too long after the scan": "web search skipped: too long after the scan",
 }
+
+
+SOURCE_CLASSES = {
+    SourceKind.FILING: "ms-src-primary",
+    SourceKind.COMPANY: "ms-src-company",
+    SourceKind.NEWS: "ms-src-news",
+    SourceKind.COMMENTARY: "ms-src-commentary",
+    SourceKind.OTHER: "ms-src-other",
+}
+
+
+def source_line(item: dict) -> str:
+    """Publisher, source kind and wording flags for one news item, as a small line."""
+    tag = label(item)
+    bits = []
+    if tag.publisher:
+        bits.append(f"<span class='ms-pub'>{html.escape(tag.publisher)}</span>")
+    bits.append(f"<span class='ms-src {SOURCE_CLASSES[tag.kind]}'>{tag.kind.value}</span>")
+    if tag.unconfirmed:
+        bits.append("<span class='ms-src ms-src-warn'>Unconfirmed wording</span>")
+    if tag.move_story:
+        bits.append("<span class='ms-src ms-src-warn'>Price-move headline</span>")
+    return f"<div class='ms-srcline'>{''.join(bits)}</div>"
 
 
 def write_up(item: dict, missing_reason: str = "") -> None:
@@ -1051,22 +1097,28 @@ def write_up(item: dict, missing_reason: str = "") -> None:
             )
 
         citations = analysis.get("citations") or []
+        by_id = {e.get("id"): e for e in evidence.get("items") or []}
         if citations:
             parts.append("<div class='ms-sub'>Sources</div><ol>")
-            for citation in citations:
+            cited_items = [by_id.get(c["id"], c) for c in citations]
+            for citation, source in zip(citations, cited_items, strict=True):
                 parts.append(
-                    f"<li><span>{html.escape(citation['id'])}</span>"
-                    f"{link(citation['title'], citation['url'])}</li>"
+                    f"<li><span class='ms-eid'>{html.escape(citation['id'])}</span>"
+                    f"{link(citation['title'], citation['url'])}{source_line(source)}</li>"
                 )
             parts.append("</ol>")
+            note = support_note([label(source) for source in cited_items])
+            if note:
+                parts.append(f"<p class='ms-srcnote'>{html.escape(note)}</p>")
         cited = {citation["id"] for citation in citations}
         others = [e for e in evidence.get("items") or [] if e.get("id") not in cited][:5]
         if others:
             parts.append("<div class='ms-sub'>Also looked at</div><ol>")
             for other in others:
                 parts.append(
-                    f"<li><span>{html.escape(other.get('id', ''))}</span>"
-                    f"{link(other.get('title', ''), other.get('url', ''))}</li>"
+                    f"<li><span class='ms-eid'>{html.escape(other.get('id', ''))}</span>"
+                    f"{link(other.get('title', ''), other.get('url', ''))}"
+                    f"{source_line(other)}</li>"
                 )
             parts.append("</ol>")
         notes = [plural(len(evidence.get("items") or []), "news item")]
@@ -1076,6 +1128,8 @@ def write_up(item: dict, missing_reason: str = "") -> None:
             if evidence.get("web_credits"):
                 web += f" ({plural(evidence['web_credits'], 'credit')})"
             notes.append(web)
+        if evidence.get("retrieved_at") and EvidenceSet.model_validate(evidence).late:
+            notes.append("news fetched over an hour after the scan")
         if analysis.get("model"):
             notes.append(f"{analysis['model']}, {analysis.get('seconds') or 0:.1f}s")
         parts.append(f"<div class='ms-foot'>{html.escape(' · '.join(notes))}</div>")
@@ -1384,6 +1438,7 @@ def history() -> None:
             on_select="rerun",
             selection_mode="multi-row",
             key=f"scan_table_{st.session_state.get('history_version', 0)}",
+            column_order=["Scanned (ET)", "Movers", "Researched"] if phone() else None,
             column_config={
                 "Stocks scanned": st.column_config.NumberColumn(format="localized"),
                 "Fresh prices": st.column_config.NumberColumn(format="localized"),
