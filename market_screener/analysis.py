@@ -148,12 +148,25 @@ price-only articles ("shares are up today"), and stories about other companies. 
 event_type "none".
 - citations: first, the evidence ids you rely on, exactly as given (for example \
 "E2"). Never invent ids.
-- event_type: the kind of event documented, or "none". management_change covers \
-executive or board changes; regulatory covers approvals, patents, licences and \
-regulator actions; analyst_action is only for analyst ratings and price targets.
+- event_type: the kind of event documented, or "none". Pick it by what the company \
+did or what happened to it, not by the reasons given for it:
+  earnings: results for a reported period. guidance: forecasts and outlook changes.
+  regulatory: approvals, patents, licences and regulator actions.
+  merger_acquisition: deals to buy, sell or merge businesses.
+  offering_financing: share or debt offerings, loans, other fundraising.
+  analyst_action: only analyst ratings and price targets, never fund buying or selling.
+  contract_partnership: contracts, customers, partnerships.
+  product: launches, trial results, product news.
+  legal: lawsuits, settlements, investigations.
+  management_change: only executive or board appointments and departures.
+  sector_macro: events affecting the whole sector or market.
+  other: any other company event, such as plant closures, layoffs, restructuring, \
+write-offs, buybacks and dividends.
 - explanation: at most two short sentences, stating the event as the evidence states it.
 - uncertainty: one short sentence. The evidence shows that an event happened; that it \
-caused the move is an interpretation, so say how direct the link is.
+caused the move is an interpretation, so say how direct the link is. If an item itself \
+ties the move to the event (for example "stock doubles as co-founder takes over"), say \
+the evidence links them directly.
 Return JSON only."""
 
 
